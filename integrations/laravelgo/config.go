@@ -3,10 +3,14 @@ package laravelgo
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.laravel.com/config"
 
@@ -42,7 +46,8 @@ type Config struct {
 	// it: day or month for a calendar day or month in
 	// OTELLIX_BUDGET_TIMEZONE (UTC unless set), or a duration such as 24h or
 	// 720h for a rolling window. The default is a rolling 24 hours. It
-	// applies to the default store: a Store of your own has its own window.
+	// applies to the store StoreDriver names: a Store of your own has its
+	// own window.
 	Window otellix.BudgetWindow
 
 	// Action is what happens to a call that would go over a limit.
@@ -67,19 +72,39 @@ type Config struct {
 	Project func(ctx context.Context) string
 
 	// Store holds how much each user and project has spent. Nil, the
-	// default, keeps spend in this process's memory, which suits a single
-	// server. With several servers, give them a shared store, such as
-	// Otellix's Redis store, so they enforce one limit together.
+	// default, uses the store that StoreDriver names. Set it to use a store
+	// of your own.
 	Store otellix.BudgetStore
+
+	// StoreDriver says where spend is kept while Store is nil.
+	// OTELLIX_BUDGET_STORE sets it: memory, the default, keeps it in this
+	// process, which suits a single server; redis keeps it in the
+	// application's Redis connection that RedisConnection names, so every
+	// server enforces one limit together.
+	StoreDriver string
+
+	// RedisConnection names the connection in config.Redis.Connections that
+	// keeps spend when StoreDriver is redis. OTELLIX_REDIS_CONNECTION sets
+	// it. The default is "default".
+	RedisConnection string
+
+	// RedisPrefix starts the name of every Redis key that keeps spend.
+	// OTELLIX_REDIS_PREFIX sets it. The default comes from the
+	// application's name, as Laravel's CACHE_PREFIX does, such as
+	// laravel_otellix_budget, so applications that share a Redis server
+	// keep separate budgets. Give applications the same prefix for them to
+	// share budgets.
+	RedisPrefix string
 
 	// Options apply to every call made through the package, before the
 	// call's own options. For example, otellix.WithRequestCache.
 	Options []otellix.Option
 }
 
-// configFromEnv reads the package's settings from env. A variable that
-// doesn't parse is recorded on env, which stops the application starting.
-func configFromEnv(env *config.Env) Config {
+// configFromEnv reads the package's settings from env, with defaults from
+// app's configuration. A variable that doesn't parse is recorded on env,
+// which stops the application starting.
+func configFromEnv(env *config.Env, app *config.Config) Config {
 	loc := env.Value("OTELLIX_BUDGET_TIMEZONE", time.UTC, parseTimeZone)
 
 	return Config{
@@ -89,9 +114,39 @@ func configFromEnv(env *config.Env) Config {
 		Window: env.Value("OTELLIX_BUDGET_WINDOW", otellix.RollingWindow(otellix.DefaultBudgetInterval), func(value string) (otellix.BudgetWindow, error) {
 			return parseWindow(value, loc)
 		}),
-		Action:        env.Value("OTELLIX_BUDGET_ACTION", otellix.FallbackBlock, parseAction),
-		FallbackModel: env.String("OTELLIX_FALLBACK_MODEL", ""),
+		Action:          env.Value("OTELLIX_BUDGET_ACTION", otellix.FallbackBlock, parseAction),
+		FallbackModel:   env.String("OTELLIX_FALLBACK_MODEL", ""),
+		StoreDriver:     env.Value("OTELLIX_BUDGET_STORE", "memory", parseStoreDriver),
+		RedisConnection: env.String("OTELLIX_REDIS_CONNECTION", "default"),
+		RedisPrefix:     env.String("OTELLIX_REDIS_PREFIX", slug(app.App.Name)+"_otellix_budget"),
 	}
+}
+
+func parseStoreDriver(value string) (string, error) {
+	switch driver := strings.ToLower(value); driver {
+	case "memory", "redis":
+		return driver, nil
+	}
+
+	return "", errors.New("isn't memory or redis")
+}
+
+// slug returns name's ASCII letters and digits in lower case, with each run
+// of other characters as one underscore, as Laravel makes CACHE_PREFIX from
+// APP_NAME: "My App" is "my_app".
+func slug(name string) string {
+	ascii := strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII {
+			return -1
+		}
+
+		return unicode.ToLower(r)
+	}, name)
+	words := strings.FieldsFunc(ascii, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+
+	return strings.Join(words, "_")
 }
 
 func parseLimit(value string) (float64, error) {
@@ -141,13 +196,27 @@ func parseAction(value string) (otellix.FallbackAction, error) {
 }
 
 // validate reports settings that would leave a budget unable to do what it
-// says, which are mistakes in the application's setup.
-func (c *Config) validate() error {
+// says, which are mistakes in the application's setup. redis is the
+// application's Redis configuration.
+func (c *Config) validate(redis config.Redis) error {
 	if c.Action == otellix.FallbackDowngrade && c.FallbackModel == "" {
 		return errors.New("otellix: the budget action is downgrade, but there's no model to downgrade to: set OTELLIX_FALLBACK_MODEL")
 	}
 	if c.ProjectLimit > 0 && c.Project == nil {
 		return errors.New("otellix: OTELLIX_PROJECT_LIMIT is set, but nothing says which project a call belongs to: set Config.Project in otellixlaravel.New")
+	}
+	if c.Store != nil {
+		return nil
+	}
+	switch c.StoreDriver {
+	case "memory":
+	case "redis":
+		if _, ok := redis.Connections[c.RedisConnection]; !ok {
+			return fmt.Errorf("otellix: the budget store is redis, but the application has no Redis connection named %q: set OTELLIX_REDIS_CONNECTION to one in config.Redis.Connections, which has %s",
+				c.RedisConnection, strings.Join(slices.Sorted(maps.Keys(redis.Connections)), ", "))
+		}
+	default:
+		return fmt.Errorf("otellix: Config.StoreDriver is %q, which isn't memory or redis", c.StoreDriver)
 	}
 
 	return nil
@@ -160,7 +229,11 @@ func (c *Config) budget() *otellix.BudgetConfig {
 		return nil
 	}
 	store := c.Store
-	if store == nil {
+	switch {
+	case store != nil:
+	case c.StoreDriver == "redis":
+		store = &redisStore{connection: c.RedisConnection, prefix: c.RedisPrefix, window: c.Window}
+	default:
 		store = otellix.NewInMemoryBudgetStoreWithWindow(c.Window)
 	}
 

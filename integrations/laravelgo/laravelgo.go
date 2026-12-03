@@ -50,11 +50,11 @@ func New(configure ...func(cfg *Config)) *Package {
 // Register reads the package's settings and gives the application its own
 // Otellix, with its own budget, which From returns.
 func (p *Package) Register(app *laravel.Registrar) error {
-	cfg := configFromEnv(app.Env())
+	cfg := configFromEnv(app.Env(), app.Config())
 	for _, change := range p.configure {
 		change(&cfg)
 	}
-	if err := cfg.validate(); err != nil {
+	if err := cfg.validate(app.Config().Redis); err != nil {
 		return err
 	}
 	app.Services(&Otellix{cfg: cfg, budget: cfg.budget()})
