@@ -82,7 +82,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		} else {
 			switch cfg.BudgetConfig.FallbackAction {
 			case FallbackBlock:
-				return nil, enforcer.BudgetError(cfg.UserID, cfg.ProjectID)
+				return nil, enforcer.BudgetErrorContext(ctx, cfg.UserID, cfg.ProjectID)
 			case FallbackDowngrade:
 				if cfg.downgrade(&params) {
 					if err := cfg.unpricedError(); err != nil {
@@ -191,7 +191,7 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
 			s.span.AddEvent("budget.aborted")
 			_ = s.Close() // the budget error is what the caller needs
-			return evt, s.enforcer.BudgetError(s.cfg.UserID, s.cfg.ProjectID)
+			return evt, s.enforcer.BudgetErrorContext(s.ctx, s.cfg.UserID, s.cfg.ProjectID)
 		}
 		s.overLimit = true
 	}
@@ -297,7 +297,7 @@ func (s *Stream) Close() error {
 
 	if devPrinter != nil {
 		res := s.result()
-		devPrinter(s.cfg, &res, s.costUSD, latencyMs, s.enforcer)
+		devPrinter(s.ctx, s.cfg, &res, s.costUSD, latencyMs, s.enforcer)
 	}
 
 	s.span.End()

@@ -1,6 +1,7 @@
 package otellix
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/oluwajubelo1/otellix/providers"
@@ -8,7 +9,7 @@ import (
 
 // defaultDevPrinter prints a human-readable summary of each LLM call to stdout.
 // This is the callback used when SetupDev() or RegisterDevPrinter() is called.
-func defaultDevPrinter(cfg *Config, result *providers.CallResult, costUSD, latencyMs float64, enforcer *BudgetEnforcer) {
+func defaultDevPrinter(ctx context.Context, cfg *Config, result *providers.CallResult, costUSD, latencyMs float64, enforcer *BudgetEnforcer) {
 	latencyStr := formatLatency(latencyMs)
 
 	// Line 1: provider/model | feature | user
@@ -37,7 +38,7 @@ func defaultDevPrinter(cfg *Config, result *providers.CallResult, costUSD, laten
 	}
 
 	if enforcer != nil && cfg.UserID != "" {
-		remaining := enforcer.Remaining(cfg.UserID, cfg.ProjectID)
+		remaining := enforcer.RemainingContext(ctx, cfg.UserID, cfg.ProjectID)
 		var limit float64
 		if enforcer.config.userLimit() > 0 {
 			limit = enforcer.config.userLimit()
