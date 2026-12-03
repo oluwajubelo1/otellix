@@ -39,7 +39,7 @@ type StreamEvent struct {
 }
 ```
 
-Most events carry just a `Token`. Providers report usage on some of them, often near the end of the stream: Anthropic, for example, sends the input tokens as the stream starts and the output tokens as it finishes. Usage counts are running totals for the whole stream, so Otellix keeps the latest of each. Until a provider reports output tokens, Otellix counts each token it sends as one output token, as an estimate. After every event, it works out the stream's cost from those counts and checks it against the budget, as the next section describes.
+Most events carry just a `Token`. Providers report usage on some of them, often near the end of the stream: Anthropic, for example, sends the input tokens as the stream starts and the output tokens as it finishes. OpenAI sends both in a last chunk, after the text, if the request asks for them, as Otellix's OpenAI provider does: see [OpenAI streams](providers.md#openai-streams). Usage counts are running totals for the whole stream, so Otellix keeps the latest of each. Until a provider reports output tokens, Otellix counts each token it sends as one output token, as an estimate. After every event, it works out the stream's cost from those counts and checks it against the budget, as the next section describes.
 
 A provider can also send its final usage on the event that ends the stream, the one returned with `io.EOF` or with an error. `providers.MockProvider` does. Otellix counts that usage in the cost it records when the stream ends. It doesn't check the budget against it, since the stream has already finished, so a stream whose final usage takes it over a limit is charged in full, as a call that costs more than its estimate is.
 
