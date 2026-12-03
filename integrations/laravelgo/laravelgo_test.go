@@ -43,7 +43,9 @@ func TestStreamsAndSDKCallsAreChargedToTheSignedInUser(t *testing.T) {
 	a.as(2).Get("/user/sdk").AssertOK().AssertSee("called")
 	a.as(2).Get("/user/call").AssertOK().AssertSee(`over budget for user "2"`)
 
+	// So is user 3's stream, charged its usage when it ends.
 	a.as(3).Get("/user/stream").AssertOK().AssertSee("called")
+	a.as(3).Get("/user/call").AssertOK().AssertSee(`over budget for user "3"`)
 }
 
 func TestCallsWithNoUserAreRefusedWhileOnlyUsersAreLimited(t *testing.T) {

@@ -2,6 +2,14 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [integrations/laravelgo v0.5.1] - 2026-12-03
+
+This release is of the Laravel Go package alone. Otellix itself stays at v1.11.1.
+
+### Fixed
+
+- **Streams through Otellix's OpenAI provider, which the Laravel Go guide uses, were charged for an estimate, not their usage.** The package required Otellix v1.11.0, whose OpenAI provider didn't ask OpenAI for a stream's usage. So each stream was charged for no input tokens, and one output token for each token streamed, and barely counted against the user's budget. The package now requires Otellix v1.11.1, whose provider asks for the usage, so streams are charged for it. A stream whose usage takes it over a limit is cut off when the usage arrives, after the last of the answer: see [Making LLM calls](docs/laravel-go.md#making-llm-calls). In tests, a stream from `providers.MockProvider` now costs what its `Result` says, since v1.11.1 counts the usage sent with the end of a stream.
+
 ## [1.11.1] - 2026-12-03
 
 ### Fixed
@@ -140,6 +148,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[integrations/laravelgo v0.5.1]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.0...integrations/laravelgo/v0.5.1
 [1.11.1]: https://github.com/oluwajubelo1/otellix/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/oluwajubelo1/otellix/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/oluwajubelo1/otellix/compare/v1.9.0...v1.10.0
