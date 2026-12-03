@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,6 +217,78 @@ func TestRedisBudgetStoreReserve(t *testing.T) {
 		if spend := store.GetSpend(ctx, k); spend != 0 {
 			t.Errorf("%s: expected no spend after releasing every hold, got $%.4f", k, spend)
 		}
+	}
+}
+
+// TestAClusterOrRingStorePutsItsPrefixInAHashTag checks that a store on a
+// client that spreads keys over hash slots or shards puts its prefix in a
+// hash tag, so all the keys of one reservation can be held in one script.
+func TestAClusterOrRingStorePutsItsPrefixInAHashTag(t *testing.T) {
+	cluster := redis.NewClusterClient(&redis.ClusterOptions{Addrs: []string{"localhost:1"}})
+	ring := redis.NewRing(&redis.RingOptions{Addrs: map[string]string{"shard": "localhost:1"}, HeartbeatFrequency: time.Hour})
+	server := redis.NewClient(&redis.Options{Addr: "localhost:1"})
+	t.Cleanup(func() {
+		_ = cluster.Close()
+		_ = ring.Close()
+		_ = server.Close()
+	})
+
+	for _, tc := range []struct {
+		name   string
+		client redis.UniversalClient
+		prefix string
+		want   string
+	}{
+		{"cluster", cluster, "otellix:budget", "{otellix:budget}:user:1"},
+		{"cluster, prefix with a hash tag", cluster, "{app}:otellix", "{app}:otellix:user:1"},
+		{"cluster, prefix with an empty hash tag", cluster, "app{}", "{app{}}:user:1"},
+		{"ring", ring, "otellix:budget", "{otellix:budget}:user:1"},
+		{"one server", server, "otellix:budget", "otellix:budget:user:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewUniversalRedisBudgetStore(tc.client, tc.prefix, otellix.RollingWindow(time.Hour))
+			if got := store.fullKey("user:1"); got != tc.want {
+				t.Errorf("the key for user 1 is %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRedisClusterHoldsACallAgainstSeveralKeys holds calls against a user's
+// and a project's key on a Redis Cluster, which runs a script only on keys
+// in one hash slot. Set OTELLIX_TEST_REDIS_CLUSTER_ADDRS to the cluster's
+// nodes, such as localhost:7101,localhost:7102,localhost:7103, to run it.
+func TestRedisClusterHoldsACallAgainstSeveralKeys(t *testing.T) {
+	addrs := os.Getenv("OTELLIX_TEST_REDIS_CLUSTER_ADDRS")
+	if addrs == "" {
+		t.Skip("OTELLIX_TEST_REDIS_CLUSTER_ADDRS isn't set")
+	}
+	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: strings.Split(addrs, ",")})
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+
+	store := NewUniversalRedisBudgetStore(client, "test:otellix:cluster", otellix.RollingWindow(time.Hour))
+	userKey, projectKey := "user:cluster", "project:cluster"
+	clean := func() {
+		for _, k := range []string{userKey, projectKey, "_window:user", "_window:project"} {
+			client.Del(context.Background(), store.fullKey(k))
+		}
+	}
+	clean()
+	t.Cleanup(clean)
+
+	limits := []otellix.BudgetLimit{{Key: userKey, Limit: 0.25}, {Key: projectKey, Limit: 100}}
+	for i, want := range []bool{true, true, false} {
+		_, held, err := store.Reserve(ctx, 0.10, limits)
+		if err != nil {
+			t.Fatalf("reservation %d failed: %v", i+1, err)
+		}
+		if held != want {
+			t.Errorf("reservation %d held = %v, want %v", i+1, held, want)
+		}
+	}
+	if spend := store.GetSpend(ctx, projectKey); spend < 0.1999 || spend > 0.2001 {
+		t.Errorf("the project's spend is $%.4f, want the two holds, $0.20", spend)
 	}
 }
 
