@@ -60,6 +60,9 @@ type app struct {
 //   - GET /user/stream, a streamed call, as that user;
 //   - GET /user/sdk, a call through otellix.Trace with Context and Options,
 //     as Otellix's SDK middleware makes it, as that user.
+//
+// GET /user/fail makes a call as that user, as an application's handler
+// would: it answers "called", or fails with the call's error.
 func newApp(t testing.TB, options laravel.Options, configure func(cfg *otellixlaravel.Config), with ...laraveltest.Option) *app {
 	t.Helper()
 
@@ -93,6 +96,12 @@ func newApp(t testing.TB, options laravel.Options, configure func(cfg *otellixla
 		route.Get("/user/sdk", func(r *web.Request) *web.Response {
 			_, err := otellix.Trace(otellixlaravel.Context(r), llm, params, otellixlaravel.From(r).Options()...)
 			return web.Text(outcome(err))
+		}).Middleware(signedIn)
+		route.Get("/user/fail", func(r *web.Request) *web.Response {
+			if _, err := otellixlaravel.Trace(r, llm, params); err != nil {
+				return web.Fail(err)
+			}
+			return web.Text("called")
 		}).Middleware(signedIn)
 	}
 

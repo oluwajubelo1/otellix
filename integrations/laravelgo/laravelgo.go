@@ -12,6 +12,12 @@
 // Then make LLM calls with the request:
 //
 //	result, err := otellixlaravel.Trace(r, provider, params, otellix.WithFeatureID("summaries"))
+//	if err != nil {
+//		return web.Fail(err)
+//	}
+//
+// A call over a budget fails with Laravel's 429 Too Many Requests error, so
+// web.Fail answers 429 with a Retry-After header. See HTTPError.
 //
 // See docs/laravel-go.md in the Otellix repository for the full guide.
 package laravelgo
@@ -79,11 +85,16 @@ func From(ctx context.Context) *Otellix {
 // Trace makes an LLM call with otellix.Trace, charged to the signed-in user
 // and project in ctx, and kept within the application's budget. opts apply
 // after the package's own options, so they may override them.
+//
+// A call that a budget refuses fails with Laravel's 429 Too Many Requests
+// error, which wraps the *otellix.BudgetExceededError: see HTTPError.
 func Trace(ctx context.Context, provider providers.Provider, params providers.CallParams, opts ...otellix.Option) (providers.CallResult, error) {
 	return From(ctx).Trace(ctx, provider, params, opts...)
 }
 
-// TraceStream is Trace for a streamed call, with otellix.TraceStream.
+// TraceStream is Trace for a streamed call, with otellix.TraceStream. A
+// stream that a budget cuts off part way returns the
+// *otellix.BudgetExceededError from Recv, which HTTPError turns into a 429.
 func TraceStream(ctx context.Context, provider providers.Provider, params providers.CallParams, opts ...otellix.Option) (*otellix.Stream, error) {
 	return From(ctx).TraceStream(ctx, provider, params, opts...)
 }
@@ -96,12 +107,16 @@ func Context(ctx context.Context) context.Context {
 
 // Trace is the package-level Trace for o's application.
 func (o *Otellix) Trace(ctx context.Context, provider providers.Provider, params providers.CallParams, opts ...otellix.Option) (providers.CallResult, error) {
-	return otellix.Trace(o.Context(ctx), provider, params, o.Options(opts...)...)
+	result, err := otellix.Trace(o.Context(ctx), provider, params, o.Options(opts...)...)
+
+	return result, HTTPError(err)
 }
 
 // TraceStream is the package-level TraceStream for o's application.
 func (o *Otellix) TraceStream(ctx context.Context, provider providers.Provider, params providers.CallParams, opts ...otellix.Option) (*otellix.Stream, error) {
-	return otellix.TraceStream(o.Context(ctx), provider, params, o.Options(opts...)...)
+	stream, err := otellix.TraceStream(o.Context(ctx), provider, params, o.Options(opts...)...)
+
+	return stream, HTTPError(err)
 }
 
 // Context returns ctx with the signed-in user, and the project that
