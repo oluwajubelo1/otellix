@@ -19,6 +19,12 @@
 // A call over a budget fails with Laravel's 429 Too Many Requests error, so
 // web.Fail answers 429 with a Retry-After header. See HTTPError.
 //
+// With budgets kept in Redis, the otellix:spend command shows what has been
+// spent against them:
+//
+//	laravel otellix:spend
+//	laravel otellix:spend --user=42
+//
 // See docs/laravel-go.md in the Otellix repository for the full guide.
 package laravelgo
 
@@ -64,6 +70,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		return err
 	}
 	app.Services(&Otellix{cfg: cfg, budget: cfg.budget()})
+	app.Commands(&spendCommand{})
 
 	return nil
 }

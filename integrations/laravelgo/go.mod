@@ -3,7 +3,7 @@ module github.com/oluwajubelo1/otellix/integrations/laravelgo
 go 1.27
 
 require (
-	github.com/oluwajubelo1/otellix v1.10.0
+	github.com/oluwajubelo1/otellix v1.11.0
 	github.com/redis/go-redis/v9 v9.23.0
 	go.laravel.com v0.1.2
 	go.opentelemetry.io/otel v1.47.0
@@ -42,3 +42,7 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+// Otellix v1.11.0 isn't released yet. Until it is, build against this
+// repository's copy, which has the changes the package needs.
+replace github.com/oluwajubelo1/otellix => ../..
