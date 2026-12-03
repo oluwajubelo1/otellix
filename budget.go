@@ -1,6 +1,7 @@
 package otellix
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -290,6 +291,17 @@ type BudgetReserver interface {
 	Release(ctx context.Context, id string, keys []string)
 }
 
+// BudgetLister is implemented by budget stores that can list the keys they
+// keep spend under, so reports can find every budget with spend.
+// BudgetEnforcer.Spenders needs it. InMemoryBudgetStore and the Redis store
+// implement it.
+type BudgetLister interface {
+	// BudgetKeys returns the keys that hold spend, such as "user:42",
+	// "project:7" and "unattributed", in any order. It may include keys
+	// whose spend has since left the window.
+	BudgetKeys(ctx context.Context) ([]string, error)
+}
+
 // BudgetExceededError is returned when a call is blocked by budget enforcement.
 //
 // ResetAt is in the window's time zone for calendar windows, and in UTC for
@@ -333,6 +345,26 @@ type BudgetExceeded struct {
 	// runs as it is, and so does a stream that goes over part way, since it
 	// can't change model once it's running. Both have FallbackNotify.
 	Action FallbackAction
+}
+
+// BudgetSpend is what has been spent against one budget in its window: a
+// user's, a project's, or the one that calls with no user share. See
+// BudgetEnforcer.Spenders, UserSpend and ProjectSpend.
+type BudgetSpend struct {
+	// UserID is the user whose budget it is, and ProjectID the project.
+	// Both are "" for the budget that calls with no user share.
+	UserID    string
+	ProjectID string
+	// Spend is what has been spent in the window, in US dollars, including
+	// the holds of calls still running.
+	Spend float64
+	// Limit is the budget's limit, or 0 if none applies. Otellix records
+	// each user's and project's spend even when no limit applies to them.
+	Limit float64
+	// ResetAt is when the budget's spend next drops: the start of the next
+	// day or month for a calendar window, or, for a rolling window, when the
+	// oldest spend in it stops counting.
+	ResetAt time.Time
 }
 
 // spendEntry holds a key's spend as time-ordered buckets, plus the holds of
@@ -494,6 +526,23 @@ func (s *InMemoryBudgetStore) GetResetTime(ctx context.Context, key string) time
 	return s.window.ResetAt(now, oldest)
 }
 
+// BudgetKeys returns the keys with spend, or holds, in the window.
+func (s *InMemoryBudgetStore) BudgetKeys(ctx context.Context) ([]string, error) {
+	now := time.Now()
+	var keys []string
+	s.data.Range(func(key, value any) bool {
+		entry := value.(*spendEntry)
+		entry.mu.Lock()
+		spent := s.total(entry, now) > 0
+		entry.mu.Unlock()
+		if spent {
+			keys = append(keys, key.(string))
+		}
+		return true
+	})
+	return keys, nil
+}
+
 // unattributedKey is the budget store key shared by calls with no user ID.
 const unattributedKey = "unattributed"
 
@@ -564,8 +613,12 @@ func NewBudgetEnforcer(config *BudgetConfig) *BudgetEnforcer {
 	return e
 }
 
-// projectKeyPrefix starts the store key of every per-project budget.
-const projectKeyPrefix = "project:"
+// userKeyPrefix and projectKeyPrefix start the store keys of each user's
+// and each project's budget.
+const (
+	userKeyPrefix    = "user:"
+	projectKeyPrefix = "project:"
+)
 
 // storeFor returns the store that holds key's spend.
 func (e *BudgetEnforcer) storeFor(key string) BudgetStore {
@@ -581,7 +634,7 @@ func (e *BudgetEnforcer) storeFor(key string) BudgetStore {
 func (e *BudgetEnforcer) userBudget(userID string) (key string, limit float64) {
 	if userID != "" {
 		if l := e.config.userLimit(); l > 0 {
-			return "user:" + userID, l
+			return userKeyPrefix + userID, l
 		}
 		return "", 0
 	}
@@ -735,7 +788,7 @@ func (e *BudgetEnforcer) Reserve(ctx context.Context, userID, projectID string, 
 // Record adds actual cost to the budget store after a successful call.
 func (e *BudgetEnforcer) Record(ctx context.Context, userID, projectID string, actualCost float64) {
 	if userID != "" {
-		e.userStore.AddSpend(ctx, "user:"+userID, actualCost)
+		e.userStore.AddSpend(ctx, userKeyPrefix+userID, actualCost)
 	} else if e.config.UnattributedLimit > 0 {
 		e.userStore.AddSpend(ctx, unattributedKey, actualCost)
 	}
@@ -831,4 +884,93 @@ func (e *BudgetEnforcer) BudgetErrorContext(ctx context.Context, userID, project
 		Limit:        limit,
 		ResetAt:      resetAt,
 	}
+}
+
+// UserSpend returns user userID's budget: what they've spent in the window,
+// their limit, and when it resets. If userID is "", it returns the budget
+// that calls with no user share.
+func (e *BudgetEnforcer) UserSpend(ctx context.Context, userID string) BudgetSpend {
+	if userID == "" {
+		return e.spend(ctx, unattributedKey, BudgetSpend{Limit: e.config.UnattributedLimit})
+	}
+	return e.spend(ctx, userKeyPrefix+userID, BudgetSpend{UserID: userID, Limit: e.config.userLimit()})
+}
+
+// ProjectSpend returns project projectID's budget: what it has spent in the
+// window, its limit, and when it resets. A projectID of "" has no budget, so
+// it returns a zero BudgetSpend.
+func (e *BudgetEnforcer) ProjectSpend(ctx context.Context, projectID string) BudgetSpend {
+	if projectID == "" {
+		return BudgetSpend{}
+	}
+	return e.spend(ctx, projectKeyPrefix+projectID, BudgetSpend{ProjectID: projectID, Limit: e.config.projectLimit()})
+}
+
+// spend returns budget with the spend and reset time of key, read from the
+// store that holds it.
+func (e *BudgetEnforcer) spend(ctx context.Context, key string, budget BudgetSpend) BudgetSpend {
+	store := e.storeFor(key)
+	budget.Spend = store.GetSpend(ctx, key)
+	budget.ResetAt = store.GetResetTime(ctx, key)
+	return budget
+}
+
+// Spenders returns every budget with spend in its window, the highest spend
+// first: each user's, each project's, and the one that calls with no user
+// share. Use it to report on spend, such as to list the users who have spent
+// most today.
+//
+// The budget's stores must implement BudgetLister. Spenders reads each
+// budget from its store, so with the Redis store it makes two round trips
+// per budget.
+func (e *BudgetEnforcer) Spenders(ctx context.Context) ([]BudgetSpend, error) {
+	userKeys, err := budgetKeys(ctx, e.userStore)
+	if err != nil {
+		return nil, err
+	}
+	projectKeys := userKeys
+	if e.split {
+		if projectKeys, err = budgetKeys(ctx, e.projectStore); err != nil {
+			return nil, err
+		}
+	}
+
+	var budgets []BudgetSpend
+	for _, key := range userKeys {
+		if key == unattributedKey {
+			budgets = append(budgets, e.UserSpend(ctx, ""))
+		} else if id, ok := strings.CutPrefix(key, userKeyPrefix); ok && id != "" {
+			budgets = append(budgets, e.UserSpend(ctx, id))
+		}
+	}
+	for _, key := range projectKeys {
+		if id, ok := strings.CutPrefix(key, projectKeyPrefix); ok && id != "" {
+			budgets = append(budgets, e.ProjectSpend(ctx, id))
+		}
+	}
+
+	budgets = slices.DeleteFunc(budgets, func(b BudgetSpend) bool { return b.Spend <= 0 })
+	slices.SortFunc(budgets, func(a, b BudgetSpend) int {
+		return cmp.Or(
+			cmp.Compare(b.Spend, a.Spend),
+			cmp.Compare(a.UserID, b.UserID),
+			cmp.Compare(a.ProjectID, b.ProjectID),
+		)
+	})
+	return budgets, nil
+}
+
+// budgetKeys returns the keys that store holds spend under, without
+// repeats, or an error if store can't list them.
+func budgetKeys(ctx context.Context, store BudgetStore) ([]string, error) {
+	lister, ok := store.(BudgetLister)
+	if !ok {
+		return nil, fmt.Errorf("otellix: the budget store, a %T, can't list the budgets it holds, because it doesn't implement otellix.BudgetLister", store)
+	}
+	keys, err := lister.BudgetKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
 }
