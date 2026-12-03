@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 	"github.com/oluwajubelo1/otellix/providers"
 
 	"go.opentelemetry.io/otel"
@@ -193,8 +194,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		spanName = defaultSpanName
 	}
 
-	tracer := otel.Tracer(tracerName)
-	ctx, span := tracer.Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
+	ctx, span := tracing.Tracer(ctx, tracerName).Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 
 	span.SetAttributes(

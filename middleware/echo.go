@@ -17,11 +17,11 @@ package middleware
 
 import (
 	echo "github.com/labstack/echo/v4"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oluwajubelo1/otellix/internal/identity"
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 )
 
 // EchoMiddleware returns an Echo middleware that extracts user_id and project_id
@@ -34,8 +34,7 @@ func EchoMiddleware(opts ...MiddlewareOption) echo.MiddlewareFunc {
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			tracer := otel.Tracer(identity.TracerName)
-			ctx, span := tracer.Start(c.Request().Context(), "http.request",
+			ctx, span := tracing.Tracer(c.Request().Context(), identity.TracerName).Start(c.Request().Context(), "http.request",
 				trace.WithSpanKind(trace.SpanKindServer),
 			)
 			defer span.End()

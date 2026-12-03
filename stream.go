@@ -6,8 +6,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 	"github.com/oluwajubelo1/otellix/providers"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -98,8 +98,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		spanName = defaultSpanName + ".stream"
 	}
 
-	tracer := otel.Tracer(tracerName)
-	ctx, span := tracer.Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
+	ctx, span := tracing.Tracer(ctx, tracerName).Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
 
 	span.SetAttributes(
 		attribute.String("llm.provider", cfg.Provider),

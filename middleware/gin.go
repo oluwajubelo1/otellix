@@ -27,11 +27,11 @@ package middleware
 import (
 	"github.com/gin-gonic/gin"
 	jwt "github.com/golang-jwt/jwt/v5"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oluwajubelo1/otellix/internal/identity"
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 )
 
 // MiddlewareConfig holds configuration for HTTP middleware.
@@ -92,8 +92,7 @@ func GinMiddleware(opts ...MiddlewareOption) gin.HandlerFunc {
 	}
 
 	return func(c *gin.Context) {
-		tracer := otel.Tracer(identity.TracerName)
-		ctx, span := tracer.Start(c.Request.Context(), "http.request",
+		ctx, span := tracing.Tracer(c.Request.Context(), identity.TracerName).Start(c.Request.Context(), "http.request",
 			trace.WithSpanKind(trace.SpanKindServer),
 		)
 		defer span.End()
