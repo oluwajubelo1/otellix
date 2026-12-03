@@ -89,3 +89,35 @@ jobs:
 
       - name: Run tests
         run: go test -v -race ./...
+
+  laravelgo:
+    name: Laravel Go module
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/laravelgo
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/laravelgo/go.mod
+          check-latest: true
+
+      - name: Verify go.mod is tidy
+        run: go mod tidy -diff
+
+      - name: Run tests
+        run: go test -v -race ./...
+
+      # Laravel Go needs Go 1.27, and golangci-lint refuses to lint a newer Go
+      # than it was built with, so build it with this job's Go.
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          install-mode: goinstall
+          working-directory: integrations/laravelgo

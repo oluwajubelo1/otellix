@@ -31,6 +31,7 @@ This release closes several ways around a budget. Four fixes change default beha
 
 ### Added
 
+- **A Laravel Go package**, `integrations/laravelgo`. Install it in `bootstrap/app.go` with `otellixlaravel.New()`, then make calls with `otellixlaravel.Trace(r, ...)`. Each call is charged to the signed-in user, and optionally their project, and kept within per-user, per-project and no-user limits set in `.env`. Its span sits inside Laravel's request, job or command span. It's a separate module, because Laravel Go needs Go 1.27, and it's released as `integrations/laravelgo` v0.1.0. See [Laravel Go](docs/laravel-go.md).
 - `UnattributedCallError`, returned for calls with no user under a budget with per-user limits and no `UnattributedLimit`.
 - `WithVerifiedJWT(keyFunc, opts...)` middleware option, which checks the JWT's signature and expiry before reading the user.
 - `otellix.ContextWithUnverifiedUser` and `otellix.ContextWithUnverifiedProject`, for your own middleware to attribute calls from IDs callers control.
