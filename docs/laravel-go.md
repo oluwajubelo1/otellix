@@ -20,7 +20,7 @@ Related guides:
 ## Requirements
 
 - Laravel Go v0.1.2 or later, which needs Go 1.27.
-- Otellix v1.10.0 or later. The package requires it, so `go get` brings it in.
+- Otellix v1.11.0 or later. The package requires it, so `go get` brings it in.
 
 The package is its own Go module, so applications that don't use Laravel Go don't need Go 1.27 for Otellix.
 
@@ -516,6 +516,60 @@ Otellix reports each failure through OpenTelemetry's error handler, which writes
 
 To keep spend somewhere else, such as in your database, write a store and set `Config.Store`, which takes the place of `OTELLIX_BUDGET_STORE`. See [Writing your own store](budget-reservations.md#writing-your-own-store). A store has its own window, so give it `cfg.Window` to keep `OTELLIX_BUDGET_WINDOW` in charge.
 
+### Seeing what's been spent
+
+The `otellix:spend` command lists the budgets with the most spend in the current window, with what's left of each limit and when it resets:
+
+```shell
+laravel otellix:spend
+```
+
+```
+┌──────────────┬────────┬─────────┬────────┬──────────────────────┐
+│ Budget       ┆ Spent  ┆ Limit   ┆ Left   ┆ Resets               │
+╞══════════════╪════════╪═════════╪════════╪══════════════════════╡
+│ project 7    ┆ $37.50 ┆ $100.00 ┆ $62.50 ┆ 2026-12-04 00:00 UTC │
+│ user 42      ┆ $25.00 ┆ $30.00  ┆ $5.00  ┆ 2026-12-04 00:00 UTC │
+│ unattributed ┆ $12.50 ┆ $20.00  ┆ $7.50  ┆ 2026-12-04 00:00 UTC │
+│ user 43      ┆ $12.50 ┆ $30.00  ┆ $17.50 ┆ 2026-12-04 00:00 UTC │
+└──────────────┴────────┴─────────┴────────┴──────────────────────┘
+```
+
+Here users 42 and 43 belong to project 7, so the project's spend is theirs added together. Each row is one budget:
+
+| Column | Meaning |
+| --- | --- |
+| Budget | `user 42` for a user's budget and `project 7` for a project's, by the IDs that calls are [charged to](#who-a-call-is-charged-to), or `unattributed` for the budget that [calls with no user](#calls-with-no-user) share |
+| Spent | What's been spent in the current window, counting calls still running. In a terminal, it turns yellow at 80% of the limit and red once the limit is reached. |
+| Limit | The budget's limit, or `none` |
+| Left | What's left of the limit |
+| Resets | When spend next drops. For a calendar window, that's the start of the next day or month, in `OTELLIX_BUDGET_TIMEZONE`. For a rolling window, it's when the oldest spend in it stops counting, in UTC. |
+
+The package keeps track of each user's and project's spend even when no limit applies to them, so you can see what they spend before you choose a limit. Their `Limit` shows `none`. The spend of calls with no user is kept only while `OTELLIX_UNATTRIBUTED_LIMIT` is set.
+
+The command shows the 20 budgets with the most spend, and says so when there are more. `--top=50` shows 50, and `--top=0` shows them all. Budgets with the same spend come in order of their IDs.
+
+To look up one user or project, name them:
+
+```shell
+laravel otellix:spend --user=42
+laravel otellix:spend --project=7
+```
+
+A lookup shows the budget even when nothing has been spent, with its whole limit left. Name a user and a project to see both.
+
+The command needs v0.5.0 of the package or later.
+
+#### Where the command finds spend
+
+A command runs in a process of its own, not in your servers. So it reads spend from where your servers keep it, which needs `OTELLIX_BUDGET_STORE=redis` on the machine you run it on, with the same Redis connection and prefix as your servers. Running it on one of your servers takes care of that.
+
+With the memory store, each server's spend is in that server's memory, which the command can't see. It doesn't show you an empty table: it stops with an error that tells you to keep spend in Redis.
+
+If Redis can't be reached, the command fails with the connection's error, rather than show that nothing has been spent.
+
+With [a store of your own](#a-store-of-your-own), lookups work. To list budgets, the store has to implement `otellix.BudgetLister`. See [Stores that can list their budgets](budget-guardrails.md#stores-that-can-list-their-budgets).
+
 ## Changing settings in code
 
 The functions you pass to `otellixlaravel.New` run after the package reads `.env`, so they can change any setting. For example, to cache identical requests for every call:
@@ -655,6 +709,18 @@ With several servers and the default memory store, each server counts separately
 
 **The error handler reports that "the Redis budget store needs the context of a Laravel request, job or command".**
 A call was made with a context that doesn't carry your application, such as `context.Background()` in a goroutine, so the package couldn't find Redis and the call ran without its limits. Pass the request, or the job's or command's context. See [Pass the request's context](#pass-the-requests-context).
+
+**`otellix:spend` says that spend is kept in the memory of each server.**
+The command can't see the memory of your servers, since it runs in a process of its own. Keep spend in Redis, with `OTELLIX_BUDGET_STORE=redis`, on your servers and where you run the command. See [Where the command finds spend](#where-the-command-finds-spend).
+
+**`otellix:spend` shows nothing spent, or less than your servers have.**
+The command reads the Redis connection and prefix of the environment it runs in. Check that it has the same `OTELLIX_REDIS_CONNECTION`, Redis URL and `APP_NAME` or `OTELLIX_REDIS_PREFIX` as your servers. A `.env` on your laptop usually doesn't. Also check that it has the same `OTELLIX_BUDGET_WINDOW` and `OTELLIX_BUDGET_TIMEZONE`, so it counts the same window.
+
+**`otellix:spend` says that no budget limit is set.**
+The command reads your limits from its environment, as your servers do. Set `OTELLIX_USER_LIMIT`, `OTELLIX_PROJECT_LIMIT` or `OTELLIX_UNATTRIBUTED_LIMIT` there too.
+
+**`laravel otellix:spend` fails with "unknown command".**
+Check that you use v0.5.0 of the package or later, and that `otellixlaravel.New()` is in `Packages` in `bootstrap/app.go`.
 
 **Spend drops to zero when the cache is cleared.**
 Budgets are kept on the `cache` Redis connection, and clearing the cache empties its database. Keep them on another connection: see [Choosing the connection](#choosing-the-connection).

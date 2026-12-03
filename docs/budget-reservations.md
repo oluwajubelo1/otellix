@@ -169,6 +169,8 @@ If you have a custom `BudgetStore`, add `Reserve` and `Release`. `Reserve` must,
 
 `Release` removes that hold from the keys. Make holds expire with your window, so a crashed caller can't leave one behind forever. The in-memory and Redis stores in this repository are working examples.
 
+To let `Spenders` list your store's budgets, implement `BudgetLister` too: `BudgetKeys` returns the keys you keep spend under, such as `user:42`. Without it, `Spenders` returns an error, and the Laravel Go `otellix:spend` command can look budgets up but not list them. See [Stores that can list their budgets](budget-guardrails.md#stores-that-can-list-their-budgets).
+
 Otellix passes every store method the call's context, including the reads that fill in a `BudgetExceededError`, so a store can find its connection or tenant there. If you call the enforcer yourself, use `BudgetErrorContext` and `RemainingContext`, which pass your context on, rather than `BudgetError` and `Remaining`, which pass `context.Background()`.
 
 > **Fixed in this release:** `Trace` and `TraceStream` filled in a refused call's `BudgetExceededError`, and the budget left after a call, by reading the store with `context.Background()`. A store that needs the call's context, such as one that finds its connection there, reported the call as having spent nothing.

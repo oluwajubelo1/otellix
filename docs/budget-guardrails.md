@@ -128,7 +128,7 @@ Without the hash tag, every check of two keys would fail in a cluster, and fail 
 
 Laravel Go applications don't need to build a store: they set `OTELLIX_BUDGET_STORE=redis` to keep budgets in the application's own Redis connection, cluster or not. See [Laravel Go](laravel-go.md#one-server-or-many).
 
-You can also write your own store by implementing the `BudgetStore` interface: `GetSpend`, `AddSpend` and `GetResetTime`. Also implement `BudgetReserver` (`Reserve` and `Release`), or concurrent calls can overshoot your limits. See [Writing your own store](budget-reservations.md#writing-your-own-store).
+You can also write your own store by implementing the `BudgetStore` interface: `GetSpend`, `AddSpend` and `GetResetTime`. Also implement `BudgetReserver` (`Reserve` and `Release`), or concurrent calls can overshoot your limits, and `BudgetLister` (`BudgetKeys`) to list the budgets it holds, as [`Spenders`](#seeing-whats-been-spent) does. See [Writing your own store](budget-reservations.md#writing-your-own-store).
 
 ### 3. Budget windows
 
@@ -247,6 +247,63 @@ Like `BudgetExceededError`, it describes [whichever limit has the least remainin
 `Action` can differ from the budget's `FallbackAction`. A downgrade with no fallback model runs the call as it is, and a stream that goes over part way can't change its model, so both report `FallbackNotify`. An action prints as `block`, `notify` or `downgrade`.
 
 Laravel Go applications get each call over a limit as a Laravel event. See [Listening for calls over a limit](laravel-go.md#listening-for-calls-over-a-limit).
+
+---
+
+## Seeing what's been spent
+
+To see what's been spent, such as on an admin page or in a report, ask the enforcer. `UserSpend` and `ProjectSpend` look up one budget, and `Spenders` lists every budget with spend in its window, the highest spend first:
+
+```go
+enforcer := otellix.NewBudgetEnforcer(budget)
+
+// One user's budget.
+user := enforcer.UserSpend(ctx, "user_456")
+fmt.Printf("$%.2f of $%.2f spent, resets at %v\n", user.Spend, user.Limit, user.ResetAt)
+
+// Every budget with spend in the window.
+budgets, err := enforcer.Spenders(ctx)
+if err != nil {
+    return err
+}
+for _, b := range budgets {
+    fmt.Printf("user %q, project %q: $%.2f of $%.2f\n", b.UserID, b.ProjectID, b.Spend, b.Limit)
+}
+```
+
+Build the enforcer from the `BudgetConfig` that your calls use, so it reads the same store and limits. Looking budgets up doesn't add to their spend.
+
+Each budget is a `BudgetSpend`:
+
+| `BudgetSpend` field | Meaning |
+| --- | --- |
+| `UserID` | The user whose budget it is, or `""` for a project's budget |
+| `ProjectID` | The project whose budget it is, or `""` for a user's budget. Both are `""` for the budget that [calls with no user](#calls-with-no-user) share. |
+| `Spend` | USD spent in the window, including the holds of calls still running |
+| `Limit` | The budget's limit, or `0` if none applies |
+| `ResetAt` | When the budget's spend next drops: in the window's time zone for calendar windows, UTC for rolling ones, as in [`BudgetExceededError`](#error-handling) |
+
+Otellix keeps track of each user's and each project's spend even when no limit applies to them, so you can see what they spend before you choose a limit. It keeps the spend of calls with no user only while `UnattributedLimit` is set.
+
+`UserSpend(ctx, "")` returns the budget of calls with no user. A user or project that hasn't spent anything gets a `BudgetSpend` with `Spend` 0 and its whole limit left.
+
+### Stores that can list their budgets
+
+`UserSpend` and `ProjectSpend` work with any store. `Spenders` also needs to find every budget, so it needs a store that implements `otellix.BudgetLister`, as `InMemoryBudgetStore` and the Redis store do:
+
+```go
+type BudgetLister interface {
+    BudgetKeys(ctx context.Context) ([]string, error)
+}
+```
+
+`BudgetKeys` returns the keys that the store keeps spend under, such as `user:42`, `project:7` and `unattributed`. It may return keys whose spend has since left the window: `Spenders` leaves out budgets with nothing spent. With a store that doesn't implement it, `Spenders` returns an error that says so. With a separate `UserStore` and `ProjectStore`, both need it.
+
+The Redis store finds its keys with `SCAN`, on every node of a Redis Cluster. Unlike `KEYS`, `SCAN` doesn't hold Redis up while it looks. `Spenders` then reads each budget's spend and reset time, which takes two round trips per budget. That's fine for an admin page or a report, but too slow to do on every request.
+
+`InMemoryBudgetStore` knows only what its own process has spent, so a separate program, such as a nightly report, sees nothing.
+
+Laravel Go applications get a command that lists budgets: see [Seeing what's been spent](laravel-go.md#seeing-whats-been-spent).
 
 ---
 
