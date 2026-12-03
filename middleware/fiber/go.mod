@@ -34,7 +34,3 @@ require (
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.40.0 // indirect
 )
-
-// Otellix v1.8.0 isn't released yet. Until it is, build against this
-// repository's copy, which has the changes the middleware needs.
-replace github.com/oluwajubelo1/otellix => ../..
