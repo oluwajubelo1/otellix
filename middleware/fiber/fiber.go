@@ -80,7 +80,13 @@ func Middleware(opts ...Option) fiber.Handler {
 	}
 
 	return func(c fiber.Ctx) error {
+		// Start from the provider of a span an earlier middleware started, so
+		// the request span joins an app's own tracing, rather than going to
+		// the global provider. Without one, use the global provider.
 		tracer := otel.Tracer(identity.TracerName)
+		if parent := trace.SpanFromContext(c.Context()); parent.IsRecording() {
+			tracer = parent.TracerProvider().Tracer(identity.TracerName)
+		}
 		ctx, span := tracer.Start(c.Context(), "http.request",
 			trace.WithSpanKind(trace.SpanKindServer),
 		)

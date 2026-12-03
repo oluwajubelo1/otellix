@@ -155,3 +155,45 @@ func TestMiddlewareSpan(t *testing.T) {
 		}
 	}
 }
+
+// TestMiddlewareJoinsTheAppsProvider checks that when an earlier middleware
+// starts a span from a provider of the app's own, the request span joins it
+// instead of going to the global provider.
+func TestMiddlewareJoinsTheAppsProvider(t *testing.T) {
+	global := tracetest.NewSpanRecorder()
+	globalProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(global))
+	appSpans := tracetest.NewSpanRecorder()
+	appProvider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(appSpans))
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(globalProvider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(prev)
+		_ = globalProvider.Shutdown(context.Background())
+		_ = appProvider.Shutdown(context.Background())
+	})
+
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		ctx, span := appProvider.Tracer("app").Start(c.Context(), "request")
+		defer span.End()
+		c.SetContext(ctx)
+		return c.Next()
+	})
+	app.Use(Middleware())
+	app.Get("/", func(c fiber.Ctx) error { return nil })
+
+	if _, err := app.Test(httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
+		t.Fatalf("request: %v", err)
+	}
+
+	if n := len(global.Ended()); n != 0 {
+		t.Errorf("the global provider recorded %d spans, want 0", n)
+	}
+	ended := appSpans.Ended()
+	if len(ended) != 2 || ended[0].Name() != "http.request" || ended[1].Name() != "request" {
+		t.Fatalf("the app's provider recorded %v, want http.request then request", ended)
+	}
+	if ended[0].Parent().SpanID() != ended[1].SpanContext().SpanID() {
+		t.Errorf("http.request isn't a child of the app's request span")
+	}
+}
