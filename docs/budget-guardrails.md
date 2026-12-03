@@ -111,6 +111,22 @@ config := &otellix.BudgetConfig{
 
 The prefix (`"otellix:budget"`) namespaces the keys. Use a different prefix for each environment or app that shares a Redis instance. Keys look like `otellix:budget:user:<id>`, `otellix:budget:project:<id>` and `otellix:budget:unattributed`.
 
+`NewRedisBudgetStore` and `NewRedisBudgetStoreWithWindow` take a client for one Redis server. For any other go-redis client, such as a Redis Cluster, a Sentinel failover client, or one from `redis.NewUniversalClient`, use `NewUniversalRedisBudgetStore`:
+
+```go
+rdb := redis.NewClusterClient(&redis.ClusterOptions{
+    Addrs: []string{"10.0.0.1:6379", "10.0.0.2:6379", "10.0.0.3:6379"},
+})
+
+store := otellixredis.NewUniversalRedisBudgetStore(rdb, "otellix:budget", otellix.CalendarMonth(time.UTC))
+```
+
+A Redis Cluster spreads keys over its nodes by hash slot, and it runs a script only on keys in one slot. Otellix checks and holds a call against its user's and its project's keys in one script. So with a `ClusterClient` or a `Ring`, the store puts the prefix in a hash tag: `"otellix:budget"` becomes `"{otellix:budget}"`, and keys look like `{otellix:budget}:user:<id>`. Redis hashes only the part in braces, so every budget key lands in one slot, on one node. That node carries all budget traffic, which is a few commands per LLM call. A prefix that already has a hash tag, such as `"{budgets}:otellix"`, is kept as it is.
+
+Without the hash tag, every check of two keys would fail in a cluster, and fail open: calls would run without their limits.
+
+Laravel Go applications don't need to build a store: they set `OTELLIX_BUDGET_STORE=redis` to keep budgets in the application's own Redis connection, cluster or not. See [Laravel Go](laravel-go.md#one-server-or-many).
+
 You can also write your own store by implementing the `BudgetStore` interface: `GetSpend`, `AddSpend` and `GetResetTime`. Also implement `BudgetReserver` (`Reserve` and `Release`), or concurrent calls can overshoot your limits. See [Writing your own store](budget-reservations.md#writing-your-own-store).
 
 ### 3. Budget windows

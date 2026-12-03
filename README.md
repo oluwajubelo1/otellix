@@ -28,8 +28,8 @@ Most LLM observability tools tell you what you spent *after* the money is gone. 
 - **🧩 One-Line SDK Middleware**: Already using the official OpenAI or Anthropic Go SDK? Add `option.WithMiddleware(otellixopenai.Middleware(...))` and every call is traced, costed and budgeted. Your calls don't change.
 - **⛓️ LangChainGo Integration**: Drop-in `callbacks.Handler` for LangChainGo. Automatic token, cost, and span capture for chains.
 - **🔌 Automatic Attribution**: Capture `user_id` and `project_id` with Gin, Echo or Fiber middleware, from your auth or a verified JWT. No more manual context plumbing, and no way for callers to forge their way past a budget.
-- **🧱 Laravel Go Package**: Add `otellixlaravel.New()` to your Laravel Go app. Every call is charged to the signed-in user, limited by budgets you set in `.env`, and traced inside the request that made it.
-- **🗄️ Redis Budget Store**: Distributed budget enforcement for high-availability production clusters.
+- **🧱 Laravel Go Package**: Add `otellixlaravel.New()` to your Laravel Go app. Every call is charged to the signed-in user, limited by budgets you set in `.env`, shared by every server through your app's Redis, and traced inside the request that made it.
+- **🗄️ Redis Budget Store**: Distributed budget enforcement for high-availability production clusters, on one Redis server, Sentinel or a Redis Cluster.
 - **🚀 Go-Native & High-Performance**: Built for Go 1.22+ using native streaming and OpenTelemetry. 
 - **📊 Standard-Compliant (OTel)**: 100% OTel compliant. Works with Jaeger, Honeycomb, Prometheus, and Grafana.
 - **💎 Prompt Caching ROI**: Track exactly how much you save with Anthropic/OpenAI prompt caching.
@@ -153,7 +153,7 @@ Otellix populates your spans with industry-standard attributes:
 *   [**SDK Middleware**](docs/sdk-middleware.md) — Trace and budget existing OpenAI and Anthropic SDK clients with one option.
 *   [**Integrations**](docs/integrations.md) — LangChainGo setup.
 *   [**Middleware & Identity**](docs/middleware.md) — Gin, Echo and Fiber attribution, verified identity.
-*   [**Laravel Go**](docs/laravel-go.md) — Installing Otellix in a Laravel Go app: per-user budgets from `.env`, and LLM calls traced inside requests.
+*   [**Laravel Go**](docs/laravel-go.md) — Installing Otellix in a Laravel Go app: per-user budgets from `.env`, shared across servers through Redis, and LLM calls traced inside requests.
 *   [**Verified Identity & Budgets**](docs/verified-identity.md) — Why budgets only limit verified user and project IDs, and how to set them up.
 *   [**Prompt Caching**](docs/caching.md) — ROI analysis and tracking.
 *   [**Request Deduplication**](docs/request-deduplication.md) — One provider call for repeated and concurrent identical requests.

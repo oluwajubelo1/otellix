@@ -666,8 +666,16 @@ func (e *BudgetEnforcer) Record(ctx context.Context, userID, projectID string, a
 }
 
 // Remaining returns the remaining budget for a user/project (whichever is lower).
+// It reads the stores with context.Background(). Use RemainingContext to pass
+// the call's context, which a store may need, such as one that finds its
+// connection there.
 func (e *BudgetEnforcer) Remaining(userID, projectID string) float64 {
-	ctx := context.Background()
+	return e.RemainingContext(context.Background(), userID, projectID)
+}
+
+// RemainingContext returns the remaining budget for a user/project, whichever
+// is lower, reading the stores with ctx.
+func (e *BudgetEnforcer) RemainingContext(ctx context.Context, userID, projectID string) float64 {
 	remaining := float64(1<<63 - 1) // start at max
 
 	if key, limit := e.userBudget(userID); key != "" {
@@ -720,8 +728,16 @@ func (e *BudgetEnforcer) Status(ctx context.Context, userID, projectID string) B
 }
 
 // BudgetError creates a BudgetExceededError describing the tightest budget.
+// It reads the stores with context.Background(). Use BudgetErrorContext to
+// pass the call's context, which a store may need, such as one that finds its
+// connection there.
 func (e *BudgetEnforcer) BudgetError(userID, projectID string) *BudgetExceededError {
-	ctx := context.Background()
+	return e.BudgetErrorContext(context.Background(), userID, projectID)
+}
+
+// BudgetErrorContext creates a BudgetExceededError describing the tightest
+// budget, reading the stores with ctx.
+func (e *BudgetEnforcer) BudgetErrorContext(ctx context.Context, userID, projectID string) *BudgetExceededError {
 	key, currentSpend, limit := e.tightestBudget(ctx, userID, projectID)
 
 	var resetAt time.Time

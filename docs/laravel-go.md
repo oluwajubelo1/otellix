@@ -20,7 +20,7 @@ Related guides:
 ## Requirements
 
 - Laravel Go v0.1.2 or later, which needs Go 1.27.
-- Otellix v1.8.0 or later. The package requires it, so `go get` brings it in.
+- Otellix v1.9.0 or later. The package requires it, so `go get` brings it in.
 
 The package is its own Go module, so applications that don't use Laravel Go don't need Go 1.27 for Otellix.
 
@@ -198,6 +198,9 @@ OTELLIX_BUDGET_TIMEZONE=Africa/Lagos
 | `OTELLIX_BUDGET_TIMEZONE` | The time zone of calendar windows, such as `Africa/Lagos` | `UTC` |
 | `OTELLIX_BUDGET_ACTION` | What happens to a call over a limit: `block`, `notify` or `downgrade` | `block` |
 | `OTELLIX_FALLBACK_MODEL` | The cheaper model that `downgrade` switches to | None |
+| `OTELLIX_BUDGET_STORE` | Where spend is kept: `memory`, in each server's memory, or `redis`, in Redis, shared by every server. See [One server or many](#one-server-or-many) | `memory` |
+| `OTELLIX_REDIS_CONNECTION` | The [Redis connection](#choosing-the-connection) that keeps spend while the store is `redis` | `default` |
+| `OTELLIX_REDIS_PREFIX` | The start of every Redis key that keeps spend. See [Keys](#keys) | Your `APP_NAME` and `_otellix_budget`, such as `laravel_otellix_budget` |
 
 A limit of `0` means no limit. Durations use Go's format, so 30 days is `720h`, not `30d`. [Budget Windows](budget-windows.md) explains how to choose between rolling and calendar windows.
 
@@ -243,28 +246,83 @@ If a setting is invalid, your application refuses to start, and the error names 
 config: OTELLIX_USER_LIMIT is set to "two", which isn't an amount of US dollars of zero or more, such as 5 or 0.50
 ```
 
-The application also refuses to start with `OTELLIX_BUDGET_ACTION=downgrade` but no `OTELLIX_FALLBACK_MODEL`, or with `OTELLIX_PROJECT_LIMIT` but no `Config.Project`. Either would leave a limit that doesn't do what it says.
+The application also refuses to start with `OTELLIX_BUDGET_ACTION=downgrade` but no `OTELLIX_FALLBACK_MODEL`, with `OTELLIX_PROJECT_LIMIT` but no `Config.Project`, or with `OTELLIX_BUDGET_STORE=redis` and an `OTELLIX_REDIS_CONNECTION` that your application doesn't have. Each would leave a limit that doesn't do what it says. The error for a missing connection lists the connections you have:
+
+```
+otellix: the budget store is redis, but the application has no Redis connection named "budgets": set OTELLIX_REDIS_CONNECTION to one in config.Redis.Connections, which has cache, default
+```
 
 ### One server or many
 
-By default, the package keeps spend in your application's memory. That suits one server, but each server counts on its own, so with three servers a user could spend three times their limit. Spend is also lost when the application restarts.
+By default, the package keeps spend in your application's memory. That suits one server, but each server counts on its own, so with three servers a user could spend three times their limit. Spend is also lost whenever the application restarts, so a monthly budget kept in memory starts again with every deploy.
 
-With several servers, give them a shared store with `Config.Store`, such as Otellix's Redis store:
+With several servers, or a window longer than a few hours, keep spend in Redis:
 
-```go
-import (
-	goredis "github.com/redis/go-redis/v9"
-
-	otellixredis "github.com/oluwajubelo1/otellix/stores/redis"
-)
-
-otellixlaravel.New(func(cfg *otellixlaravel.Config) {
-	client := goredis.NewClient(&goredis.Options{Addr: os.Getenv("REDIS_ADDR")})
-	cfg.Store = otellixredis.NewRedisBudgetStoreWithWindow(client, "otellix:budget", cfg.Window)
-}),
+```ini
+OTELLIX_BUDGET_STORE=redis
 ```
 
-A store has its own window, so pass it `cfg.Window` to keep `OTELLIX_BUDGET_WINDOW` in charge. Every server must use the same window: see [Every instance needs the same window](budget-windows.md#every-instance-needs-the-same-window).
+That's all it takes. The package keeps spend in your application's `default` [Redis connection](https://github.com/laravel/go-framework/blob/0.x/docs/redis.md#configuration), the one that `REDIS_URL` and `REDIS_DB` set, so there's nothing else to install or connect. Every server checks and records spend in the same place, so each limit holds across all of them, and spend survives restarts and deploys. Keeping budgets in Redis needs v0.2.0 of the package or later.
+
+A call is checked against its limits and held in one step inside Redis, so two servers can't both let a call through when only one fits. [Budget Reservations](budget-reservations.md) explains how.
+
+#### Choosing the connection
+
+To keep budgets on another connection, such as a Redis server or database of their own, add the connection in your options' `Configure` function in `bootstrap/app.go`, as Laravel's Redis guide shows. Then name it in `.env`:
+
+```go
+func configure(cfg *config.Config, env *config.Env) {
+	cfg.Redis.Connections["budgets"] = config.RedisConnection{
+		URL: env.String("REDIS_BUDGETS_URL", "redis://127.0.0.1:6379"),
+		DB:  3,
+	}
+}
+```
+
+```ini
+OTELLIX_BUDGET_STORE=redis
+OTELLIX_REDIS_CONNECTION=budgets
+```
+
+If your application has no connection with that name, it refuses to start, and the error lists the connections it has.
+
+Don't keep budgets on the `cache` connection. If your cache uses Redis, clearing it, such as with `laravel cache:clear`, deletes every key in the cache's Redis database, and with them everything your users have spent.
+
+#### Keys
+
+Spend is kept in keys such as `laravel_otellix_budget:user:42`, `laravel_otellix_budget:project:7` and `laravel_otellix_budget:unattributed`. Keys such as `laravel_otellix_budget:_window:user` record the window that servers count over, so Otellix can warn when two servers disagree. Each key expires on its own once what's in it is too old to count, so keys don't pile up.
+
+The prefix comes from `APP_NAME`, as Laravel's cache prefix does: an application named `Help Desk` uses `help_desk_otellix_budget`. So two applications that share a Redis server keep separate budgets. Changing `APP_NAME` changes the prefix too, so spend starts again from nothing under the new name.
+
+Set `OTELLIX_REDIS_PREFIX` to choose the prefix yourself. Give two applications the same prefix and they share one budget:
+
+```ini
+OTELLIX_REDIS_PREFIX=acme_otellix_budget
+```
+
+Every server that shares a prefix must use the same `OTELLIX_BUDGET_WINDOW` and `OTELLIX_BUDGET_TIMEZONE`. See [Every instance needs the same window](budget-windows.md#every-instance-needs-the-same-window).
+
+#### Redis Cluster
+
+A [cluster connection](https://github.com/laravel/go-framework/blob/0.x/docs/redis.md#clusters), one that sets `Cluster` rather than `URL`, works too.
+
+A Redis Cluster spreads keys over its nodes by hash slot, and it runs a script only on keys in one slot. Each call is checked against its user's and its project's keys in one script, so the package puts the prefix in a hash tag: `{laravel_otellix_budget}:user:42`. Redis hashes only the part in braces, so every budget key lands in one slot, on one node. If your `OTELLIX_REDIS_PREFIX` already has a hash tag, such as `{budgets}:helpdesk`, the package keeps it as it is.
+
+#### Pass the request's context
+
+The package finds the Redis connection through the context you pass, as Laravel's `redis.Default(r)` does. So pass the request, or the context of a job or command, as everywhere else in this guide.
+
+`context.Background()`, such as in a goroutine you started, doesn't carry your application, so the package can't find Redis for that call. It's treated as if Redis were down, which the next section describes.
+
+#### If Redis can't be reached
+
+If Redis is down, or the package can't find it, calls run without their limits rather than fail, so a Redis outage doesn't take your AI features down with it.
+
+Otellix reports each failure through OpenTelemetry's error handler, which writes it to standard error unless you set your own with `otel.SetErrorHandler`. Watch for these errors: while they continue, no limit is enforced. [Redis details](budget-reservations.md#redis-details) covers what's held and what happens to it.
+
+#### A store of your own
+
+To keep spend somewhere else, such as in your database, write a store and set `Config.Store`, which takes the place of `OTELLIX_BUDGET_STORE`. See [Writing your own store](budget-reservations.md#writing-your-own-store). A store has its own window, so give it `cfg.Window` to keep `OTELLIX_BUDGET_WINDOW` in charge.
 
 ## Changing settings in code
 
@@ -343,6 +401,14 @@ func TestSummariesStopAtTheUsersLimit(t *testing.T) {
 }
 ```
 
+If your `.env` sets `OTELLIX_BUDGET_STORE=redis`, your tests read it too, unless you have a `.env.testing`. Then tests share spend through Redis, with each other and with earlier runs, and a test can find a user over their limit before it starts. Keep tests on the memory store in `.env.testing`:
+
+```ini
+OTELLIX_BUDGET_STORE=memory
+```
+
+To test with Redis on purpose, give each test a prefix of its own, such as with `laraveltest.Env(map[string]string{"OTELLIX_BUDGET_STORE": "redis", "OTELLIX_REDIS_PREFIX": "test_" + rand.Text()})`, and delete its keys when the test ends.
+
 ## Troubleshooting
 
 **The application panics with "no services of type \*laravelgo.Otellix".**
@@ -355,7 +421,13 @@ Check that you passed the request, or a context made from it, and not `context.B
 `OTELLIX_USER_LIMIT` is set without `OTELLIX_UNATTRIBUTED_LIMIT`. See [Calls with no user](#calls-with-no-user).
 
 **Users spend more than their limit.**
-With several servers and the default store, each server counts separately. Use a shared store: see [One server or many](#one-server-or-many). A single expensive call can also go over: the limit stops the next call, not the one in progress.
+With several servers and the default memory store, each server counts separately. Set `OTELLIX_BUDGET_STORE=redis`: see [One server or many](#one-server-or-many). If you already keep budgets in Redis, check for Redis errors from the error handler, since calls run without limits while Redis can't be reached. Also check that every server has the same `APP_NAME`, or the same `OTELLIX_REDIS_PREFIX`. A single expensive call can also go over: the limit stops the next call, not the one in progress.
+
+**The error handler reports that "the Redis budget store needs the context of a Laravel request, job or command".**
+A call was made with a context that doesn't carry your application, such as `context.Background()` in a goroutine, so the package couldn't find Redis and the call ran without its limits. Pass the request, or the job's or command's context. See [Pass the request's context](#pass-the-requests-context).
+
+**Spend drops to zero when the cache is cleared.**
+Budgets are kept on the `cache` Redis connection, and clearing the cache empties its database. Keep them on another connection: see [Choosing the connection](#choosing-the-connection).
 
 **The application won't start, and the error names an `OTELLIX_` setting.**
 Fix the value it names. See [Settings that don't parse](#settings-that-dont-parse).

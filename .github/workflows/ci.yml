@@ -10,7 +10,19 @@ jobs:
   test:
     name: Test and Coverage
     runs-on: ubuntu-latest
-    
+
+    # The Redis budget store's tests use this server.
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -31,9 +43,33 @@ jobs:
             exit 1
           fi
 
+      # Three nodes in one container on the runner's network, for the
+      # tests that set OTELLIX_TEST_REDIS_CLUSTER_ADDRS.
+      - name: Start a Redis Cluster
+        run: &start-redis-cluster |
+          docker run --detach --name redis-cluster --network host redis:7 sh -c '
+            for port in 7101 7102 7103; do
+              redis-server --port $port --cluster-enabled yes --cluster-config-file nodes-$port.conf --save "" --appendonly no --daemonize yes
+            done
+            for port in 7101 7102 7103; do
+              until redis-cli -p $port ping; do sleep 0.1; done
+            done
+            redis-cli --cluster create 127.0.0.1:7101 127.0.0.1:7102 127.0.0.1:7103 --cluster-replicas 0 --cluster-yes
+            exec sleep infinity'
+          for second in $(seq 30); do
+            if docker exec redis-cluster redis-cli -p 7101 cluster info | grep -q cluster_state:ok; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs redis-cluster
+          exit 1
+
       - name: Run testing and generate coverage
         run: go test -v -race -coverprofile=coverage.out ./...
-        
+        env:
+          OTELLIX_TEST_REDIS_CLUSTER_ADDRS: 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
         continue-on-error: true
@@ -97,6 +133,19 @@ jobs:
       run:
         working-directory: integrations/laravelgo
 
+    # Budgets kept in Redis are tested on the application's default Redis
+    # connection, redis://127.0.0.1:6379.
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -110,8 +159,13 @@ jobs:
       - name: Verify go.mod is tidy
         run: go mod tidy -diff
 
+      - name: Start a Redis Cluster
+        run: *start-redis-cluster
+
       - name: Run tests
         run: go test -v -race ./...
+        env:
+          OTELLIX_TEST_REDIS_CLUSTER_ADDRS: 127.0.0.1:7101,127.0.0.1:7102,127.0.0.1:7103
 
       # Laravel Go needs Go 1.27, and golangci-lint refuses to lint a newer Go
       # than it was built with, so build it with this job's Go.

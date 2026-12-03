@@ -26,7 +26,7 @@ import (
 
 // devPrinter is the callback for the stdout dev exporter.
 // Set by SetupDev() or registerDevPrinter().
-var devPrinter func(cfg *Config, result *providers.CallResult, costUSD, latencyMs float64, enforcer *BudgetEnforcer)
+var devPrinter func(ctx context.Context, cfg *Config, result *providers.CallResult, costUSD, latencyMs float64, enforcer *BudgetEnforcer)
 
 // SetupDev initialises Otellix for local development with a stdout span exporter
 // and the human-readable dev printer. Call this in main() for local development.

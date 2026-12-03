@@ -195,12 +195,19 @@ func TestInvalidSettingsStopTheApplicationStarting(t *testing.T) {
 		{"unknown action", map[string]string{"OTELLIX_BUDGET_ACTION": "refuse"}, nil, "isn't block, notify, or downgrade"},
 		{"downgrade without a model", map[string]string{"OTELLIX_USER_LIMIT": "1", "OTELLIX_BUDGET_ACTION": "downgrade"}, nil, "set OTELLIX_FALLBACK_MODEL"},
 		{"project limit without Project", map[string]string{"OTELLIX_PROJECT_LIMIT": "1"}, nil, "set Config.Project"},
+		{"unknown store", map[string]string{"OTELLIX_BUDGET_STORE": "disk"}, nil, "OTELLIX_BUDGET_STORE is set to \"disk\", which isn't memory or redis"},
+		{"unknown store set by code", nil, func(cfg *otellixlaravel.Config) { cfg.StoreDriver = "disk" }, "Config.StoreDriver is \"disk\", which isn't memory or redis"},
+		{"Redis connection the application lacks", map[string]string{"OTELLIX_BUDGET_STORE": "redis", "OTELLIX_REDIS_CONNECTION": "budgets"}, nil, "no Redis connection named \"budgets\": set OTELLIX_REDIS_CONNECTION to one in config.Redis.Connections, which has cache, default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var configure []func(cfg *otellixlaravel.Config)
+			if tc.configure != nil {
+				configure = append(configure, tc.configure)
+			}
 			_, err := laravel.New(laravel.Options{
 				Config:   laraveltest.Config(),
 				Env:      config.NewEnv(tc.env),
-				Packages: []laravel.Package{otellixlaravel.New()},
+				Packages: []laravel.Package{otellixlaravel.New(configure...)},
 			})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("New returned %v, want an error containing %q", err, tc.want)

@@ -122,7 +122,7 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 		if !allowed {
 			switch cfg.BudgetConfig.FallbackAction {
 			case FallbackBlock:
-				return providers.CallResult{}, enforcer.BudgetError(cfg.UserID, cfg.ProjectID)
+				return providers.CallResult{}, enforcer.BudgetErrorContext(ctx, cfg.UserID, cfg.ProjectID)
 			case FallbackDowngrade:
 				if cfg.downgrade(&params) {
 					if err := cfg.unpricedError(); err != nil {
@@ -293,7 +293,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		reservation.Release(ctx)
 
 		// If budget was exceeded but action was FallbackNotify, add a warning event.
-		remaining := enforcer.Remaining(cfg.UserID, cfg.ProjectID)
+		remaining := enforcer.RemainingContext(ctx, cfg.UserID, cfg.ProjectID)
 		if remaining <= 0 {
 			span.AddEvent("budget.warning", trace.WithAttributes(
 				attribute.String("llm.user_id", cfg.UserID),
@@ -321,7 +321,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 
 	// Stdout dev exporter callback (if registered).
 	if devPrinter != nil {
-		devPrinter(cfg, &result, costUSD, latencyMs, enforcer)
+		devPrinter(ctx, cfg, &result, costUSD, latencyMs, enforcer)
 	}
 
 	return result, nil

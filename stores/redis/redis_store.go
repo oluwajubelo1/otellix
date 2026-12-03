@@ -23,7 +23,7 @@ import (
 // could still count. But the instances disagree about when budgets reset,
 // so the store reports the mismatch through the OpenTelemetry error handler.
 type RedisBudgetStore struct {
-	client *redis.Client
+	client redis.UniversalClient
 	prefix string
 	window otellix.BudgetWindow
 
@@ -37,12 +37,30 @@ type RedisBudgetStore struct {
 // prefix: a prefix for all keys (e.g., "otellix:budget").
 // interval: the rolling window duration (e.g., 24 * time.Hour).
 func NewRedisBudgetStore(client *redis.Client, prefix string, interval time.Duration) *RedisBudgetStore {
-	return NewRedisBudgetStoreWithWindow(client, prefix, otellix.RollingWindow(interval))
+	return NewUniversalRedisBudgetStore(client, prefix, otellix.RollingWindow(interval))
 }
 
 // NewRedisBudgetStoreWithWindow creates a new RedisBudgetStore with the given
 // budget window, e.g. otellix.CalendarMonth(time.UTC).
 func NewRedisBudgetStoreWithWindow(client *redis.Client, prefix string, window otellix.BudgetWindow) *RedisBudgetStore {
+	return NewUniversalRedisBudgetStore(client, prefix, window)
+}
+
+// NewUniversalRedisBudgetStore creates a RedisBudgetStore with the given
+// budget window on any go-redis client: one server, a failover (Sentinel)
+// client, a Redis Cluster or a Ring, such as one from
+// redis.NewUniversalClient.
+//
+// A call is held against all of its budget keys, such as its user's and its
+// project's, in one Lua script, and Redis Cluster runs a script only on keys
+// in one hash slot. So with a ClusterClient or a Ring, a prefix without a
+// hash tag is put in one: "otellix:budget" becomes "{otellix:budget}", and
+// every key the store uses hashes to the same slot. Without that, every
+// reservation against two keys would fail, and fail open.
+func NewUniversalRedisBudgetStore(client redis.UniversalClient, prefix string, window otellix.BudgetWindow) *RedisBudgetStore {
+	if spreadsKeys(client) && !hasHashTag(prefix) {
+		prefix = "{" + prefix + "}"
+	}
 	if window.Location() == time.Local {
 		otel.Handle(fmt.Errorf("otellix: Redis budget store %q uses a %s window. Servers in different time zones would disagree about when budgets reset; use a named location, such as time.UTC or one from time.LoadLocation", prefix, window))
 	}
@@ -51,6 +69,24 @@ func NewRedisBudgetStoreWithWindow(client *redis.Client, prefix string, window o
 		prefix: prefix,
 		window: window,
 	}
+}
+
+// spreadsKeys reports whether client spreads keys over hash slots or
+// shards, so the keys of one script must share a hash tag.
+func spreadsKeys(client redis.UniversalClient) bool {
+	switch client.(type) {
+	case *redis.ClusterClient, *redis.Ring:
+		return true
+	}
+	return false
+}
+
+// hasHashTag reports whether key has a Redis hash tag: at least one
+// character between its first "{" and the "}" after it. Redis hashes only
+// those characters, so keys starting with key share a slot.
+func hasHashTag(key string) bool {
+	_, after, found := strings.Cut(key, "{")
+	return found && strings.IndexByte(after, '}') > 0
 }
 
 // keyTTLMargin keeps a key alive slightly past its window so the oldest

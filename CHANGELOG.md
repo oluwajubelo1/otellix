@@ -2,6 +2,18 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **A refused call's `BudgetExceededError` reported $0 spent with a store that needs the call's context.** `Trace` and `TraceStream` read the store with `context.Background()` to fill in the error, and to work out the budget left after a call, rather than the call's context. A store that finds its connection or tenant in the context couldn't, so `CurrentSpend` was 0. Every store read now gets the call's context.
+
+### Added
+
+- **Laravel Go budgets in Redis**, shared by every server. Set `OTELLIX_BUDGET_STORE=redis` and the package keeps spend in the application's own Redis connection: `default`, or the one `OTELLIX_REDIS_CONNECTION` names. `OTELLIX_REDIS_PREFIX` sets the key prefix, which defaults to the application's name, so applications sharing a Redis server keep separate budgets. Redis Cluster connections work too. The application refuses to start if the connection doesn't exist. Released as `integrations/laravelgo` v0.2.0. See [One server or many](docs/laravel-go.md#one-server-or-many).
+- `otellixredis.NewUniversalRedisBudgetStore`, a Redis store on any go-redis client: one server, a Sentinel failover client, a Redis Cluster or a Ring. With a Cluster or a Ring, it puts the key prefix in a hash tag, such as `{otellix:budget}`, so a call's user and project keys share a hash slot. Without the tag, a cluster would refuse every check of two keys, and calls would run without their limits. See [Budget stores](docs/budget-guardrails.md#2-budget-stores-otellixbudgetstore).
+- `BudgetEnforcer.BudgetErrorContext` and `BudgetEnforcer.RemainingContext`, which read the stores with the context you pass. `BudgetError` and `Remaining` still use `context.Background()`.
+
 ## [1.8.0] - 2026-12-03
 
 This release closes several ways around a budget. Four fixes change default behaviour, listed first: read them before upgrading.
@@ -84,6 +96,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.8.0...HEAD
 [1.8.0]: https://github.com/oluwajubelo1/otellix/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/oluwajubelo1/otellix/compare/v1.6.1...v1.7.0
 [1.6.1]: https://github.com/oluwajubelo1/otellix/compare/v1.6.0...v1.6.1

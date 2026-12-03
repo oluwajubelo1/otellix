@@ -240,6 +240,8 @@ budget := &otellix.BudgetConfig{
 
 `otellixredis.NewRedisBudgetStore(rdb, prefix, d)` still exists and uses a rolling window of length `d`.
 
+For a Redis Cluster or any other go-redis client, use `otellixredis.NewUniversalRedisBudgetStore(client, prefix, window)`, which takes a window the same way. See [Budget stores](budget-guardrails.md#2-budget-stores-otellixbudgetstore).
+
 To try this locally, start Redis with `docker-compose -f docker-compose.dev.yml up -d`.
 
 ---
@@ -395,6 +397,7 @@ Replace `time.Local` with a named location, e.g. `time.UTC` or `time.LoadLocatio
 | `BudgetWindow.String() string` | A description, e.g. `"calendar month in Africa/Lagos"`. |
 | `otellix.NewInMemoryBudgetStoreWithWindow(w)` | In-memory store with window `w`. |
 | `otellixredis.NewRedisBudgetStoreWithWindow(client, prefix, w)` | Redis store with window `w`. |
+| `otellixredis.NewUniversalRedisBudgetStore(client, prefix, w)` | Redis store with window `w` on any go-redis client, such as a Redis Cluster. |
 | `BudgetConfig.Window *BudgetWindow` | Window for the default in-memory store. Ignored when `Store` is set. |
 | `BudgetConfig.UserStore`, `BudgetConfig.ProjectStore` | Separate stores, so user and project limits can have different windows. Default: `Store`. |
 | `otellix.DefaultBudgetInterval` | The default rolling window length: 24 hours. |
