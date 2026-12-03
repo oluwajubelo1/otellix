@@ -54,6 +54,7 @@ The central policy object. It sets the limits, what happens when one is hit, and
 | `UnattributedLimit` | `float64` (USD) | `0` = none | One shared maximum for **all** calls with no user ID, per window. If `PerUserLimit` is set and this isn't, calls with no user are refused. See [Calls with no user](#calls-with-no-user). |
 | `FallbackAction` | `FallbackAction` | `FallbackBlock` | What happens when a limit is hit. See [Fallback actions](#fallback-actions). |
 | `FallbackModel` | `string` | `""` | The cheaper model used by `FallbackDowngrade`. |
+| `OnExceeded` | `func(ctx, BudgetExceeded)` | `nil` | Called each time a call goes over a limit, whatever the `FallbackAction`. See [Reacting to calls over a limit](#reacting-to-calls-over-a-limit). |
 | `Store` | `BudgetStore` | in-memory | Where spend is kept. See [Budget stores](#2-budget-stores-otellixbudgetstore). |
 | `UserStore` | `BudgetStore` | `Store` | Where per-user and unattributed spend is kept, when it needs a different window from projects, e.g. rolling 24 hours for users. See [Users in many time zones](budget-windows.md#users-in-many-time-zones). |
 | `ProjectStore` | `BudgetStore` | `Store` | Where per-project spend is kept, e.g. with a calendar month window. |
@@ -149,7 +150,7 @@ For `otellix.Trace`:
 
    A limit is exceeded if *current spend + estimate > limit*. Current spend includes calls still in flight.
 6. If every limit has room, it **reserves** the estimate against them in the same atomic step, so calls made at the same time can't all slip through. See [Budget Reservations](budget-reservations.md).
-7. If any limit is exceeded, the `FallbackAction` runs.
+7. If any limit is exceeded, the `FallbackAction` runs, and Otellix calls [`OnExceeded`](#reacting-to-calls-over-a-limit) if it's set.
 8. If the call goes ahead, its **actual** cost is recorded against the user (or the unattributed budget) and the project, and the reservation is released.
 
 For `otellix.TraceStream`, see [Streaming](#real-time-streaming-cutoff) below.
@@ -161,7 +162,7 @@ For `otellix.TraceStream`, see [Streaming](#real-time-streaming-cutoff) below.
 | Action | Behaviour | Use case |
 | --- | --- | --- |
 | `FallbackBlock` | Return `BudgetExceededError` immediately. The LLM is never called. | Hard cost caps, e.g. free tiers and untrusted users. |
-| `FallbackNotify` | Allow the call, and add a `budget.warning` event to its span. | Internal tools where you want to audit, not interrupt. |
+| `FallbackNotify` | Allow the call. If it leaves no budget, its span gets a `budget.warning` event. | Internal tools where you want to audit, not interrupt. |
 | `FallbackDowngrade` | Swap to `FallbackModel` and proceed. | Keeping the service available while managing costs. |
 
 Downgrade example:
@@ -175,6 +176,77 @@ budget := &otellix.BudgetConfig{
 ```
 
 If `FallbackModel` is empty, Otellix uses the call's `otellix.WithFallbackModel(...)` option. If neither is set, the call proceeds with the original model.
+
+Whatever the action, `OnExceeded` can tell your code about each call over a limit. The next section explains how.
+
+---
+
+## Reacting to calls over a limit
+
+With `FallbackBlock`, the code that made a call over a limit gets an error, so it knows. `FallbackNotify` and `FallbackDowngrade` let the call run, so nothing tells your code. Set `OnExceeded` to hear about every call over a limit, whatever the action. Use it to alert your team, log the overrun, or warn the user that their allowance has run out:
+
+```go
+budget := &otellix.BudgetConfig{
+    PerUserLimit:   5.00,
+    FallbackAction: otellix.FallbackNotify,
+    OnExceeded: func(ctx context.Context, e otellix.BudgetExceeded) {
+        slog.WarnContext(ctx, "An LLM call went over a budget.",
+            "user", e.UserID,
+            "spent", e.CurrentSpend,
+            "limit", e.Limit,
+            "action", e.Action.String(), // block, notify or downgrade
+        )
+    },
+}
+```
+
+### When it's called
+
+Otellix calls `OnExceeded`:
+
+- **before a call starts**, if its estimated cost doesn't fit in what's left of a limit. That's whether `FallbackBlock` refuses the call, `FallbackNotify` lets it run, or `FallbackDowngrade` switches it to the fallback model.
+- **part way through a stream**, if the stream's tokens run past what the budget can still cover. With `FallbackBlock`, `Recv` then returns a `BudgetExceededError`. With the other actions, the stream carries on to the end. See [Real-time streaming cutoff](#real-time-streaming-cutoff).
+
+Calls through the [SDK middleware](sdk-middleware.md) go through `Trace` and `TraceStream`, so they call it too.
+
+It's called at most once per call, so a stream that was over a limit before it started isn't reported again part way. It isn't called:
+
+- for calls within their limits;
+- for calls refused for another reason, such as an `UnattributedCallError` or an `UnverifiedIdentityError`;
+- for a call whose estimate fits, but that then costs more than the estimate. That call has already run by the time Otellix knows its cost. The next call over the limit calls `OnExceeded`.
+
+### Keep it quick
+
+Otellix calls `OnExceeded` after it has decided what to do about the call, and before `Trace`, `TraceStream` or `Recv` returns. So the call waits for it: a refused call's user waits for their error. Hand slow work, such as sending an email or posting to Slack, to a queue or a goroutine:
+
+```go
+OnExceeded: func(ctx context.Context, e otellix.BudgetExceeded) {
+    // The request's context is canceled when the request ends, which may be
+    // before the alert is sent. WithoutCancel keeps its values without that.
+    go alertTeam(context.WithoutCancel(ctx), e)
+},
+```
+
+Here `alertTeam` stands for a function of your own.
+
+`OnExceeded` gets the call's context, so it can read what your code put there, such as a request ID. Calls made with that context don't call `OnExceeded` again. So it can make an LLM call charged to the same budget, such as one asking for a friendlier message, without setting off an endless chain. That call is still checked against the budget like any other.
+
+### What it's told
+
+| `BudgetExceeded` field | Meaning |
+| --- | --- |
+| `UserID` | The call's user ID (`""` for unattributed calls) |
+| `ProjectID` | The call's project ID |
+| `CurrentSpend` | USD spent in the window, for the budget that's over. It can be less than `Limit`: a call is over when its estimated cost doesn't fit in what's left. |
+| `Limit` | That budget's limit |
+| `ResetAt` | When that budget next frees up, as in [`BudgetExceededError`](#error-handling) |
+| `Action` | What Otellix did about the call: `FallbackBlock` refused it or cut its stream off, `FallbackNotify` let it run as it was, and `FallbackDowngrade` switched it to the fallback model |
+
+Like `BudgetExceededError`, it describes [whichever limit has the least remaining](#which-limit-does-the-error-report).
+
+`Action` can differ from the budget's `FallbackAction`. A downgrade with no fallback model runs the call as it is, and a stream that goes over part way can't change its model, so both report `FallbackNotify`. An action prints as `block`, `notify` or `downgrade`.
+
+Laravel Go applications get each call over a limit as a Laravel event. See [Listening for calls over a limit](laravel-go.md#listening-for-calls-over-a-limit).
 
 ---
 
@@ -225,7 +297,7 @@ In a web app, let [middleware](middleware.md) set the user for you, from verifie
 
 ### Real-time streaming cutoff
 
-When using `TraceStream`, Otellix checks the budget and reserves the estimated cost before the stream starts. It then tracks the cumulative cost of the tokens received. If the budget is hit **mid-stream**, Otellix stops the stream and returns a `BudgetExceededError` from `Recv()`. Streams take their user and project from the context like `Trace` does. See [Streaming](streaming.md).
+When using `TraceStream`, Otellix checks the budget and reserves the estimated cost before the stream starts. It then tracks the cumulative cost of the tokens received. If the budget is hit **mid-stream** with `FallbackBlock`, Otellix stops the stream and returns a `BudgetExceededError` from `Recv()`. With the other actions, the stream carries on, since it can't change model part way. Streams take their user and project from the context like `Trace` does. See [Streaming](streaming.md).
 
 ## Dynamic prompt optimization
 

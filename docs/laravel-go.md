@@ -20,7 +20,7 @@ Related guides:
 ## Requirements
 
 - Laravel Go v0.1.2 or later, which needs Go 1.27.
-- Otellix v1.9.0 or later. The package requires it, so `go get` brings it in.
+- Otellix v1.10.0 or later. The package requires it, so `go get` brings it in.
 
 The package is its own Go module, so applications that don't use Laravel Go don't need Go 1.27 for Otellix.
 
@@ -221,7 +221,7 @@ A refusal is an [expected outcome](https://github.com/laravel/go-framework/blob/
 
 Answering 429 needs v0.3.0 of the package or later. Earlier versions return the `*otellix.BudgetExceededError` itself, so `web.Fail` answers 500 and reports it.
 
-With `notify`, the call runs anyway, and the overrun is recorded on its span as a `budget.exceeded` event. Use it to watch spend before you start blocking.
+With `notify`, the call runs anyway. If it leaves no budget, its span gets a `budget.warning` event. Use it to watch spend before you start blocking, and [listen for `BudgetExceeded`](#listening-for-calls-over-a-limit) to hear about each call over a limit.
 
 With `downgrade`, a call over the limit switches to `OTELLIX_FALLBACK_MODEL`, such as `gpt-4o-mini`, and runs.
 
@@ -294,6 +294,132 @@ func (j SummariseTicket) Handle(ctx context.Context) error {
 ```
 
 With a rolling window, the job may come back to find the user still over their limit, since only the oldest spend has stopped counting. It then waits again, until its `RetryFor` runs out.
+
+### Listening for calls over a limit
+
+Each time a call goes over a limit, the package dispatches an `otellixlaravel.BudgetExceeded` [event](https://github.com/laravel/go-framework/blob/0.x/docs/events.md), whatever the budget does about it: when `block` refuses the call, when `notify` lets it run, and when `downgrade` switches it to the fallback model. It's also dispatched when a stream goes over a limit part way, and for SDK calls through [Otellix's SDK middleware](#otellixs-sdk-middleware). Listen for it to alert your team, log the overrun, or tell the user their allowance has run out.
+
+A listener of `BudgetExceeded` is like any other listener. For example, this one logs each call over a limit:
+
+```go
+// listeners/log_budget_exceeded.go
+package listeners
+
+import (
+	"context"
+	"log/slog"
+
+	otellixlaravel "github.com/oluwajubelo1/otellix/integrations/laravelgo"
+)
+
+func LogBudgetExceeded(ctx context.Context, e otellixlaravel.BudgetExceeded) error {
+	slog.WarnContext(ctx, "An LLM call went over a budget.",
+		"user", e.UserID,
+		"project", e.ProjectID,
+		"spent", e.CurrentSpend,
+		"limit", e.Limit,
+		"action", e.Action.String(), // block, notify or downgrade
+	)
+
+	return nil
+}
+```
+
+Register it in `listeners.All`, as Laravel's guide on [registering listeners](https://github.com/laravel/go-framework/blob/0.x/docs/events.md#registering-listeners) shows:
+
+```go
+var All = []laravel.Listener{
+	laravel.Listen(LogBudgetExceeded),
+}
+```
+
+The event tells the listener about the call, and about the limit it went over:
+
+| Field | What it holds |
+| --- | --- |
+| `UserID` | The user the call was charged to, such as `"42"`, or `""` for a call with no user. It isn't always the signed-in user: see [Which ID wins](#which-id-wins). |
+| `ProjectID` | The project the call was charged to, or `""` for none |
+| `CurrentSpend` | What has been spent against the limit this window, in US dollars. It can be less than `Limit`: a call is over when its estimated cost doesn't fit in what's left. |
+| `Limit` | The limit, in US dollars |
+| `ResetAt` | When the budget resets |
+| `Action` | What the package did about the call: `otellix.FallbackBlock` refused it, or cut its stream off; `otellix.FallbackNotify` let it run; and `otellix.FallbackDowngrade` switched it to the fallback model. |
+
+A call can be held to a user's limit and a project's at once. The event describes the one with the least left, as the refusal's `*otellix.BudgetExceededError` does. `Action` can differ from `OTELLIX_BUDGET_ACTION`: with `downgrade`, a stream that goes over part way can't change its model, so it runs on, and reports `otellix.FallbackNotify`.
+
+`BudgetExceeded` is Otellix's `otellix.BudgetExceeded`, which [Reacting to calls over a limit](budget-guardrails.md#reacting-to-calls-over-a-limit) describes in full.
+
+#### Slow work belongs on the queue
+
+The package dispatches the event with the call's context, before `Trace`, `TraceStream` or `Recv` returns. So a listener registered with `laravel.Listen` runs inside the request, while the user waits for their answer. Like any listener, it can read the request's signed-in user with `auth.User`.
+
+For slow work, such as emailing the user, use a [queued listener](https://github.com/laravel/go-framework/blob/0.x/docs/events.md#queued-listeners). A user over their limit often tries again, and each try dispatches the event, so this one emails each user once, until their budget resets:
+
+```go
+// listeners/email_budget_exceeded.go
+package listeners
+
+import (
+	"context"
+	"time"
+
+	"go.laravel.com/cache"
+
+	otellixlaravel "github.com/oluwajubelo1/otellix/integrations/laravelgo"
+)
+
+type EmailBudgetExceeded struct {
+	UserID  string
+	ResetAt time.Time
+}
+
+func QueueBudgetEmail(e otellixlaravel.BudgetExceeded) EmailBudgetExceeded {
+	return EmailBudgetExceeded{UserID: e.UserID, ResetAt: e.ResetAt}
+}
+
+// ShouldQueue skips calls with no user, such as a guest's.
+func (j EmailBudgetExceeded) ShouldQueue() bool {
+	return j.UserID != ""
+}
+
+func (j EmailBudgetExceeded) Handle(ctx context.Context) error {
+	// Add stores the key only if it isn't there yet, so only the first job
+	// for each user sends an email, until the key expires as the budget resets.
+	first, err := cache.Add(ctx, "budget-emailed:"+j.UserID, true, time.Until(j.ResetAt))
+	if err != nil || !first {
+		return err
+	}
+
+	// Email user j.UserID that their AI allowance resets at j.ResetAt...
+
+	return nil
+}
+```
+
+```go
+var All = []laravel.Listener{
+	laravel.ListenQueued(QueueBudgetEmail),
+}
+```
+
+`cache.Add` uses your default cache store, so with several servers, use a [store](https://github.com/laravel/go-framework/blob/0.x/docs/cache.md#configuration) that they all share, such as `database` or `redis`. If a job runs after the budget has reset, `time.Until` is negative, so `Add` stores nothing and the job sends no email.
+
+#### What listeners can't change
+
+A listener's error is [reported](https://github.com/laravel/go-framework/blob/0.x/docs/errors.md#reporting-errors), and doesn't change what happens to the call: a refused call still answers 429, and a call that `notify` lets run still runs.
+
+The calls a listener makes with the `ctx` it receives don't dispatch `BudgetExceeded` again. So a listener can ask an LLM to word its message, charged to the same user, without setting off an endless chain of events. That call is still held to the user's budget like any other, so it's refused too if they're over their limit.
+
+> **Don't make calls charged to the same budget from a queued listener.** A queued listener's job runs later, with a context of its own, so its calls can dispatch the event again. If they're charged to the same budget, such as with `otellix.WithUserID(j.UserID)`, they're over the limit too. Each would dispatch the event and queue the listener again, without end.
+
+#### In a database transaction
+
+Laravel holds events dispatched inside a [database transaction](https://github.com/laravel/go-framework/blob/0.x/docs/events.md#database-transactions) until it commits, and discards them if it rolls back. So if a call inside `db.Transaction` is refused, and your code returns the error, rolling the transaction back, your listeners never hear of it. Make LLM calls outside transactions: a call can take seconds, and the transaction holds its locks all that time.
+
+#### Calls without the application
+
+The package dispatches the event through the application in the call's context, as it finds [Redis](#pass-the-requests-context). A call made with `context.Background()`, such as in a goroutine you started, can't dispatch it, so Otellix reports that through OpenTelemetry's error handler instead.
+
+Dispatching `BudgetExceeded` needs v0.4.0 of the package or later.
 
 ### Calls with no user
 
@@ -484,6 +610,23 @@ OTELLIX_BUDGET_STORE=memory
 
 To test with Redis on purpose, give each test a prefix of its own, such as with `laraveltest.Env(map[string]string{"OTELLIX_BUDGET_STORE": "redis", "OTELLIX_REDIS_PREFIX": "test_" + rand.Text()})`, and delete its keys when the test ends.
 
+To check that a call over a limit dispatches [`BudgetExceeded`](#listening-for-calls-over-a-limit), record the event with Laravel's [event fake](https://github.com/laravel/go-framework/blob/0.x/docs/events.md#testing-events). `eventtest.Only` fakes just this event, so your application's other events still run their listeners:
+
+```go
+func TestSummariesOverTheLimitDispatchBudgetExceeded(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"OTELLIX_USER_LIMIT": "0.01"}))
+	dispatched := eventtest.New(client, eventtest.Only(otellixlaravel.BudgetExceeded{}))
+
+	// ...sign in a user, and call the route until their budget runs out...
+
+	dispatched.AssertDispatched(func(e otellixlaravel.BudgetExceeded) bool {
+		return e.Action == otellix.FallbackBlock
+	})
+}
+```
+
+The fake records the event instead of running its listeners. To test a listener on its own, call it with `client.Context()` and an event, as Laravel's guide on [testing a listener](https://github.com/laravel/go-framework/blob/0.x/docs/events.md#testing-a-listener) shows.
+
 ## Troubleshooting
 
 **The application panics with "no services of type \*laravelgo.Otellix".**
@@ -497,6 +640,12 @@ Check that you use v0.3.0 of the package or later. If you do, the error came fro
 
 **Jobs that a budget refused aren't in your error tracker.**
 A refusal is an expected outcome, which Laravel doesn't report. The jobs are in the failed jobs table. See [In queued jobs](#in-queued-jobs).
+
+**Your `BudgetExceeded` listeners don't run.**
+Check that you use v0.4.0 of the package or later. The package dispatches the event when a call goes over a limit before it runs, or part way through a stream. A call that fits its estimate but then costs more doesn't dispatch it, though the next call over the limit does. Events dispatched in a database transaction that rolls back are discarded, and calls that a listener of the event makes don't dispatch it again. See [Listening for calls over a limit](#listening-for-calls-over-a-limit).
+
+**The error handler reports that "a call went over a budget, but its context doesn't carry the Laravel application".**
+A call over a limit was made with a context that doesn't carry your application, such as `context.Background()` in a goroutine, so the package couldn't dispatch `BudgetExceeded`. Pass the request, or the job's or command's context. See [Calls without the application](#calls-without-the-application).
 
 **Jobs or guests get `*otellix.UnattributedCallError`.**
 `OTELLIX_USER_LIMIT` is set without `OTELLIX_UNATTRIBUTED_LIMIT`. See [Calls with no user](#calls-with-no-user).

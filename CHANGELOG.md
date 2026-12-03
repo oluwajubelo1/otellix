@@ -2,6 +2,19 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [Unreleased]
+
+### Added
+
+- **`BudgetConfig.OnExceeded`, which Otellix calls each time a call goes over a limit**, whatever the `FallbackAction`: when Otellix refuses the call, lets it run, or switches it to the fallback model, and when a stream runs past what the budget can still cover. It gets the call's context and a `BudgetExceeded`, with the user, project, spend, limit, reset time, and what Otellix did about the call. So your code can alert your team, or tell the user, even when the call isn't refused. Calls through the SDK middleware call it too, and calls it makes with its context don't call it again. See [Reacting to calls over a limit](docs/budget-guardrails.md#reacting-to-calls-over-a-limit).
+- **In the Laravel Go package, a `BudgetExceeded` event**, dispatched with Laravel's events each time a call goes over a limit, so your listeners can log it, email the user, or alert your team. A listener's error is reported, and doesn't change what happens to the call. Released as `integrations/laravelgo` v0.4.0, which requires this release. See [Listening for calls over a limit](docs/laravel-go.md#listening-for-calls-over-a-limit).
+- `FallbackAction.String`, so `fmt` prints an action as `block`, `notify` or `downgrade`, rather than `0`, `1` or `2`.
+
+### Fixed
+
+- The Laravel Go guide, and the comment on `FallbackNotify`, said that a call `notify` lets run gets a `budget.exceeded` event on its span. The event is `budget.warning`, and Otellix adds it only if the call leaves no budget.
+- The streaming docs said that a budget cuts a stream off part way whatever its `FallbackAction`. Only `FallbackBlock` does: with the others, the stream carries on.
+
 ## [integrations/laravelgo v0.3.0] - 2026-12-03
 
 This release is of the Laravel Go package alone. Otellix itself stays at v1.9.0.
@@ -109,6 +122,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.9.0...HEAD
 [integrations/laravelgo v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.2.0...integrations/laravelgo/v0.3.0
 [1.9.0]: https://github.com/oluwajubelo1/otellix/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/oluwajubelo1/otellix/compare/v1.7.0...v1.8.0
