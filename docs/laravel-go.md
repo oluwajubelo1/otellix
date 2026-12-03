@@ -219,6 +219,8 @@ Either way, the response has a `Retry-After` header with the number of seconds u
 
 A refusal is an [expected outcome](https://github.com/laravel/go-framework/blob/0.x/docs/errors.md#failures-and-expected-outcomes), like a 404, not a failure of your application, so Laravel doesn't log it or report it to your error tracker.
 
+Answering 429 needs v0.3.0 of the package or later. Earlier versions return the `*otellix.BudgetExceededError` itself, so `web.Fail` answers 500 and reports it.
+
 With `notify`, the call runs anyway, and the overrun is recorded on its span as a `budget.exceeded` event. Use it to watch spend before you start blocking.
 
 With `downgrade`, a call over the limit switches to `OTELLIX_FALLBACK_MODEL`, such as `gpt-4o-mini`, and runs.
@@ -491,7 +493,7 @@ The application calls the package but didn't list it. Add `otellixlaravel.New()`
 Check that you passed the request, or a context made from it, and not `context.Background()`. Check that the route runs your auth middleware, such as `auth.Session` or an `auth.Via` guard. And check that your code didn't attach another user with `otellix.ContextWithUser`, which wins.
 
 **A call over a budget answers 500, not 429, and is reported as a failure.**
-The error came from `Recv`, part way through a stream, or from an SDK call through Otellix's SDK middleware. Both return the budget's error on its own. Pass it through `otellixlaravel.HTTPError`: see [Refusals from streams and the SDK](#refusals-from-streams-and-the-sdk).
+Check that you use v0.3.0 of the package or later. If you do, the error came from `Recv`, part way through a stream, or from an SDK call through Otellix's SDK middleware. Both return the budget's error on its own. Pass it through `otellixlaravel.HTTPError`: see [Refusals from streams and the SDK](#refusals-from-streams-and-the-sdk).
 
 **Jobs that a budget refused aren't in your error tracker.**
 A refusal is an expected outcome, which Laravel doesn't report. The jobs are in the failed jobs table. See [In queued jobs](#in-queued-jobs).
