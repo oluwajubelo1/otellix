@@ -156,6 +156,11 @@ func holdsOf(r *Reservation) []*Reservation {
 func (s *Stream) Recv() (providers.StreamEvent, error) {
 	evt, err := s.base.Recv()
 	if err != nil {
+		// A provider may send the stream's final usage with io.EOF, as an
+		// io.Reader returns its last bytes, or with an error. The stream
+		// has ended, so there's nothing left to cut off, but its cost must
+		// count the usage.
+		s.count(evt)
 		// Finish the stream here, so its cost is recorded even if the
 		// caller stops at io.EOF without calling Close.
 		if !errors.Is(err, io.EOF) {
@@ -165,26 +170,7 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 		return evt, err
 	}
 
-	// Mid-stream checks
-	if evt.InputTokens > 0 {
-		s.inputTokens = evt.InputTokens
-	}
-	if evt.CacheReadTokens > 0 {
-		s.cacheReadTokens = evt.CacheReadTokens
-	}
-	if evt.CacheWriteTokens > 0 {
-		s.cacheWriteTokens = evt.CacheWriteTokens
-	}
-	if evt.OutputTokens > 0 {
-		s.outputTokens = evt.OutputTokens
-	} else if evt.Token != "" {
-		// Naive estimate: 1 word token is roughly 1 output token, but let's just increment by 1
-		// Usually providers send final usage. So this acts as an estimate.
-		s.outputTokens++
-	}
-
-	// Update cost progressively
-	s.costUSD = s.pricing.cost(s.result())
+	s.count(evt)
 
 	if s.enforcer != nil && !s.overLimit && !s.cover() {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
@@ -202,6 +188,28 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 	}
 
 	return evt, nil
+}
+
+// count adds evt's tokens to the stream's, and works out the stream's cost
+// so far. Providers report usage as running totals, so a count replaces the
+// one before it. Until a provider reports output tokens, each token it
+// sends counts as one, as an estimate.
+func (s *Stream) count(evt providers.StreamEvent) {
+	if evt.InputTokens > 0 {
+		s.inputTokens = evt.InputTokens
+	}
+	if evt.CacheReadTokens > 0 {
+		s.cacheReadTokens = evt.CacheReadTokens
+	}
+	if evt.CacheWriteTokens > 0 {
+		s.cacheWriteTokens = evt.CacheWriteTokens
+	}
+	if evt.OutputTokens > 0 {
+		s.outputTokens = evt.OutputTokens
+	} else if evt.Token != "" {
+		s.outputTokens++
+	}
+	s.costUSD = s.pricing.cost(s.result())
 }
 
 // result returns the tokens streamed so far.

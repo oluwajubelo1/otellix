@@ -72,6 +72,8 @@ type StreamEvent struct {
 // Stream represents an active stream from a provider.
 type Stream interface {
 	// Recv returns the next event. Returns io.EOF when the stream is completely finished.
+	// The event returned with io.EOF, or with an error, may carry the
+	// stream's final usage, which TraceStream counts.
 	Recv() (StreamEvent, error)
 	// Close terminates the stream early and releases resources.
 	Close() error
@@ -164,6 +166,7 @@ func (m *MockProvider) Call(ctx context.Context, params CallParams) (CallResult,
 	return result, nil
 }
 
+// mockStream streams tokens, then ends with io.EOF and result's usage.
 type mockStream struct {
 	tokens []string
 	idx    int
@@ -172,7 +175,12 @@ type mockStream struct {
 
 func (s *mockStream) Recv() (StreamEvent, error) {
 	if s.idx >= len(s.tokens) {
-		return StreamEvent{InputTokens: s.result.InputTokens, OutputTokens: s.result.OutputTokens}, io.EOF
+		return StreamEvent{
+			InputTokens:      s.result.InputTokens,
+			OutputTokens:     s.result.OutputTokens,
+			CacheReadTokens:  s.result.CacheReadTokens,
+			CacheWriteTokens: s.result.CacheWriteTokens,
+		}, io.EOF
 	}
 	tok := s.tokens[s.idx]
 	s.idx++

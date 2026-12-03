@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/oluwajubelo1/otellix"
 	"github.com/oluwajubelo1/otellix/providers"
@@ -149,19 +152,21 @@ func (s *countingStore) reset() {
 }
 
 // tokenStream streams events, each adding tokensPerEvent output tokens, and
-// then ends with err (io.EOF if nil).
+// then ends with err (io.EOF if nil). The event that comes with the end is
+// last, which is empty unless set.
 type tokenStream struct {
 	events, sent   int
 	tokensPerEvent int64
 	err            error
+	last           providers.StreamEvent
 }
 
 func (s *tokenStream) Recv() (providers.StreamEvent, error) {
 	if s.sent == s.events {
 		if s.err != nil {
-			return providers.StreamEvent{}, s.err
+			return s.last, s.err
 		}
-		return providers.StreamEvent{}, io.EOF
+		return s.last, io.EOF
 	}
 	s.sent++
 	return providers.StreamEvent{Token: "x", OutputTokens: int64(s.sent) * s.tokensPerEvent}, nil
@@ -175,12 +180,13 @@ type tokenStreamProvider struct {
 	events         int
 	tokensPerEvent int64
 	err            error
+	last           providers.StreamEvent
 }
 
 func (p *tokenStreamProvider) Name() string { return "openai" }
 
 func (p *tokenStreamProvider) Stream(ctx context.Context, params providers.CallParams) (providers.Stream, error) {
-	return &tokenStream{events: p.events, tokensPerEvent: p.tokensPerEvent, err: p.err}, nil
+	return &tokenStream{events: p.events, tokensPerEvent: p.tokensPerEvent, err: p.err, last: p.last}, nil
 }
 
 // TestTraceStreamStoreCalls checks that a stream within its estimate makes
@@ -320,5 +326,99 @@ func TestTraceStreamErrorIsRecorded(t *testing.T) {
 	}
 	if got := spanAttr(t, spans, "llm.error"); got != "true" {
 		t.Errorf("expected llm.error=true on the span, got %q", got)
+	}
+}
+
+// TestTraceStreamCountsUsageSentWithItsEnd checks that the usage a provider
+// sends with the end of a stream, with io.EOF or with an error, is counted,
+// as io.Reader's callers use the bytes that come with io.EOF.
+func TestTraceStreamCountsUsageSentWithItsEnd(t *testing.T) {
+	usage := providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200, CacheWriteTokens: 100}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"with io.EOF", nil},
+		{"with an error", errors.New("connection reset")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spans := recordSpans(t)
+			store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
+			budget := &otellix.BudgetConfig{PerUserLimit: 10, Store: store}
+			p := &tokenStreamProvider{events: 3, tokensPerEvent: 100, err: tc.err, last: providers.StreamEvent{
+				InputTokens:      usage.InputTokens,
+				OutputTokens:     usage.OutputTokens,
+				CacheReadTokens:  usage.CacheReadTokens,
+				CacheWriteTokens: usage.CacheWriteTokens,
+			}}
+
+			stream, err := otellix.TraceStream(context.Background(), p, providers.CallParams{Model: "gpt-4o"},
+				otellix.WithUserID("ender"), otellix.WithBudgetConfig(budget))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if _, err := stream.Recv(); err != nil {
+					break
+				}
+			}
+
+			checkStreamUsage(t, spans, usage)
+			want := otellix.CalculateCost("openai", "gpt-4o", usage)
+			if spend := store.GetSpend(context.Background(), "user:ender"); spend < want*0.999 || spend > want*1.001 {
+				t.Errorf("the stream was charged $%.6f, want the $%.6f of the usage sent with its end", spend, want)
+			}
+		})
+	}
+}
+
+// TestMockProviderStreamsItsResult checks that a stream from MockProvider
+// reports its Result's usage, cache tokens included.
+func TestMockProviderStreamsItsResult(t *testing.T) {
+	spans := recordSpans(t)
+	usage := providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200, CacheWriteTokens: 100}
+	mock := &providers.MockProvider{ProviderName: "openai", Result: usage}
+
+	stream, err := otellix.TraceStream(context.Background(), mock, providers.CallParams{Model: "gpt-4o"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := 0
+	for {
+		evt, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if evt.Token != "" {
+			tokens++
+		}
+	}
+
+	if tokens != 5 {
+		t.Errorf("the stream gave %d tokens, want 5", tokens)
+	}
+	checkStreamUsage(t, spans, usage)
+}
+
+// checkStreamUsage fails the test unless the last span recorded has usage's
+// tokens and their cost.
+func checkStreamUsage(t *testing.T, spans *tracetest.SpanRecorder, usage providers.CallResult) {
+	t.Helper()
+	for key, want := range map[string]int64{
+		"llm.input_tokens":       usage.InputTokens,
+		"llm.output_tokens":      usage.OutputTokens,
+		"llm.cache_read_tokens":  usage.CacheReadTokens,
+		"llm.cache_write_tokens": usage.CacheWriteTokens,
+	} {
+		if got := spanAttr(t, spans, key); got != strconv.FormatInt(want, 10) {
+			t.Errorf("the span's %s is %s, want %d", key, got, want)
+		}
+	}
+	cost := otellix.CalculateCost("openai", "gpt-4o", usage)
+	if got, err := strconv.ParseFloat(spanAttr(t, spans, "llm.cost_usd"), 64); err != nil || got < cost*0.999 || got > cost*1.001 {
+		t.Errorf("the span's llm.cost_usd is %v (%v), want %.6f", got, err, cost)
 	}
 }

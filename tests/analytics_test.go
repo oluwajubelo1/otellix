@@ -354,6 +354,9 @@ func TestStreamsAreRecordedForAnalytics(t *testing.T) {
 	if len(breakdown) != 1 || breakdown[0].Key != "streamed-chat" || breakdown[0].CallCount != 1 {
 		t.Fatalf("expected the stream in the breakdown, got %+v", breakdown)
 	}
+	if want := otellix.CalculateCost("openai", "gpt-4o", mock.Result); breakdown[0].TotalCostUSD < want*0.999 || breakdown[0].TotalCostUSD > want*1.001 {
+		t.Errorf("expected the stream's $%.6f in the breakdown, got $%.6f", want, breakdown[0].TotalCostUSD)
+	}
 	if spend := otellix.GetForecast("").CurrentMonthSpend; spend <= 0 || spend != breakdown[0].TotalCostUSD {
 		t.Errorf("expected the stream's $%.6f in the forecast, got $%.6f", breakdown[0].TotalCostUSD, spend)
 	}
