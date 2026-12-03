@@ -42,7 +42,3 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
-
-// Otellix v1.11.0 isn't released yet. Until it is, build against this
-// repository's copy, which has the changes the package needs.
-replace github.com/oluwajubelo1/otellix => ../..
