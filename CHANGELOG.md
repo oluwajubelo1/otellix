@@ -2,6 +2,14 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **Usage sent on the event that ends a stream was ignored.** A provider can send a stream's final token counts on the event it returns with `io.EOF`, or with an error, and `Stream.Recv` dropped them. The stream was charged for its estimate instead: one output token for each token streamed, and no input tokens. `providers.MockProvider` sends its usage that way, so in tests a stream cost what its five tokens did, whatever the mock's `Result`. Otellix now counts that usage in the cost it records, in spans, metrics, budgets and analytics. Tests that stream from the mock with a `Result` now see its cost, and the user's next call is checked against it, so a test that relied on the old, smaller cost needs updating. See [Token Tracking](docs/streaming.md#token-tracking).
+- `providers.MockProvider`'s streams report its `Result`'s cache tokens too, not just its input and output tokens.
+- The streaming guide described a `StreamEvent` with a `CostUSD` field, and said each event carries the stream's running tokens and cost. `StreamEvent` has no cost, and `Recv` returns each event as the provider sent it.
+
 ## [1.11.0] - 2026-12-03
 
 ### Added
@@ -130,6 +138,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.11.0...HEAD
 [1.11.0]: https://github.com/oluwajubelo1/otellix/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/oluwajubelo1/otellix/compare/v1.9.0...v1.10.0
 [integrations/laravelgo v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.2.0...integrations/laravelgo/v0.3.0

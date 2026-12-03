@@ -27,16 +27,23 @@ for {
 
 ## Token Tracking
 
-Unlike static calls where tokens are reported as a single number at the end, `TraceStream` accumulates tokens in real-time. Each `StreamEvent` returned by `Recv()` contains the cumulative token count and cost estimate.
+Unlike static calls where tokens are reported as a single number at the end, `TraceStream` keeps count of a stream's tokens as they arrive. `Recv()` returns each event as the provider sent it:
 
 ```go
 type StreamEvent struct {
-    Token        string
-    InputTokens  int64
-    OutputTokens int64
-    CostUSD      float64
+    Token            string
+    InputTokens      int64
+    OutputTokens     int64
+    CacheReadTokens  int64
+    CacheWriteTokens int64
 }
 ```
+
+Most events carry just a `Token`. Providers report usage on some of them, often near the end of the stream: Anthropic, for example, sends the input tokens as the stream starts and the output tokens as it finishes. Usage counts are running totals for the whole stream, so Otellix keeps the latest of each. Until a provider reports output tokens, Otellix counts each token it sends as one output token, as an estimate. After every event, it works out the stream's cost from those counts and checks it against the budget, as the next section describes.
+
+A provider can also send its final usage on the event that ends the stream, the one returned with `io.EOF` or with an error. `providers.MockProvider` does. Otellix counts that usage in the cost it records when the stream ends. It doesn't check the budget against it, since the stream has already finished, so a stream whose final usage takes it over a limit is charged in full, as a call that costs more than its estimate is.
+
+> **Fixed in v1.11.1:** Otellix ignored the usage sent on the event that ends a stream. A stream from `providers.MockProvider` cost only what its five tokens did, whatever its `Result`.
 
 ## Real-Time Mid-Stream Cutoff
 
@@ -66,6 +73,24 @@ stream, err := otellix.TraceStream(c.Request.Context(), provider, params,
 This means `PerUserLimit`, `PerProjectLimit` and `UnattributedLimit` all apply to streams, both in the pre-start check and in the mid-stream cutoff. Stream spans also carry `llm.user_attributed`. See [Cost Attribution](attribution.md).
 
 > **Fixed in this release:** earlier versions of `TraceStream` ignored the context, so streams were only attributed (and budgeted) when you passed `WithUserID` / `WithProjectID` explicitly.
+
+## Testing streams
+
+`providers.MockProvider` streams five tokens, `"mock"`, `" "`, `"stream"`, `" "` and `"response"`, then ends with `io.EOF` and its `Result`'s usage, cache tokens included. So a stream from it costs what its `Result` says, as a call does:
+
+```go
+mock := &providers.MockProvider{
+    ProviderName: "openai",
+    Result:       providers.CallResult{InputTokens: 1000, OutputTokens: 500},
+}
+
+stream, err := otellix.TraceStream(ctx, mock, providers.CallParams{Model: "gpt-4o"},
+    otellix.WithUserID("user_456"),
+    otellix.WithBudgetConfig(budget),
+)
+```
+
+The usage comes with the end of the stream, so the budget is charged for it when the stream ends, and the user's next call is checked against it. Part way, the stream is checked against its tokens alone, each counted as one output token, so a stream from the mock is only cut off part way if what's left of the budget is less than five output tokens' cost.
 
 ## Performance Considerations
 

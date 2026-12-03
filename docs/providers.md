@@ -92,3 +92,13 @@ type Provider interface {
 ```
 
 By ensuring your provider returns a `CallResult` or `Stream`, Otellix automatically handles the OpenTelemetry spans and budget enforcement.
+
+### Streams
+
+A `Stream`'s `Recv` returns one event at a time, and `io.EOF` once the stream has finished. Report usage as the provider does:
+
+- `InputTokens`, `OutputTokens`, `CacheReadTokens` and `CacheWriteTokens` are running totals for the whole stream, not amounts for one event. Send the latest totals whenever the provider gives them. As in `CallResult`, `InputTokens` doesn't include the cache tokens.
+- Until an event reports `OutputTokens`, Otellix counts each `Token` as one output token, as an estimate.
+- Send the final usage either on an event of its own before `io.EOF`, as Otellix's own providers do, or on the event you return with `io.EOF`. Otellix counts both. It checks the budget against events before the end, so usage sent on an event of its own can still cut the stream off, and usage sent with `io.EOF` is only charged.
+
+See [Token Tracking](streaming.md#token-tracking).
