@@ -24,17 +24,21 @@
 //
 //	app.Use(authMiddleware) // sets c.Locals("user_id", ...) after verifying the token
 //	app.Use(otellixfiber.Middleware(otellixfiber.WithUserFromContext("user_id")))
+//
+// Budgets only apply limits to verified IDs: those from WithUserFromContext,
+// WithProjectFromContext or WithVerifiedJWT.
 package fiber
 
 import (
 	"errors"
 
 	"github.com/gofiber/fiber/v3"
-	"go.opentelemetry.io/otel"
+	jwt "github.com/golang-jwt/jwt/v5"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oluwajubelo1/otellix/internal/identity"
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 )
 
 // Config holds configuration for the middleware.
@@ -48,25 +52,44 @@ func WithJWTClaim(claim string) Option {
 	return func(c *Config) { c.JWTClaim = claim }
 }
 
-// WithProjectHeader sets the HTTP header name for project_id extraction. Default: "X-Project-ID".
+// WithVerifiedJWT verifies the JWT in the Authorization header before
+// reading user_id from it: its signature with keyFunc, and its expiry. A
+// token that fails verification gives no user_id. The user_id is then
+// verified, so budgets apply per-user limits to it. Pass parser options
+// such as jwt.WithValidMethods to pin the signing algorithm.
+func WithVerifiedJWT(keyFunc jwt.Keyfunc, opts ...jwt.ParserOption) Option {
+	return func(c *Config) {
+		c.JWTKeyFunc = keyFunc
+		c.JWTParserOptions = opts
+	}
+}
+
+// WithProjectHeader reads project_id from the given HTTP header. Default:
+// no header is read. Callers can set a header to anything, so the
+// project_id is unverified: calls are attributed to it, but budgets won't
+// apply a per-project limit to it. Use WithProjectFromContext for a project
+// your auth middleware has verified.
 func WithProjectHeader(header string) Option {
 	return func(c *Config) { c.ProjectHeader = header }
 }
 
 // WithUserFromContext reads user_id from c.Locals(key) instead of parsing the
 // JWT. Use it with an auth middleware that verifies the caller and stores
-// their ID, and register this middleware after it. The value must be a string.
+// their ID, and register this middleware after it. The value must be a
+// string. The user_id is treated as verified, so budgets apply per-user
+// limits to it.
 //
-// The default JWT extraction does not verify signatures, so on routes without
-// verified auth a caller can choose any user_id, including a new one per
-// request to sidestep per-user budgets.
+// The default JWT extraction does not verify signatures, so its user_id is
+// unverified: calls are attributed to it, but budgets won't apply per-user
+// limits to it.
 func WithUserFromContext(key string) Option {
 	return func(c *Config) { c.UserContextKey = key }
 }
 
 // WithProjectFromContext reads project_id from c.Locals(key) instead of the
 // project header, so callers cannot choose which project's budget they spend.
-// The value must be a string.
+// The value must be a string. The project_id is treated as verified, so
+// budgets apply per-project limits to it.
 func WithProjectFromContext(key string) Option {
 	return func(c *Config) { c.ProjectContextKey = key }
 }
@@ -80,14 +103,7 @@ func Middleware(opts ...Option) fiber.Handler {
 	}
 
 	return func(c fiber.Ctx) error {
-		// Start from the provider of a span an earlier middleware started, so
-		// the request span joins an app's own tracing, rather than going to
-		// the global provider. Without one, use the global provider.
-		tracer := otel.Tracer(identity.TracerName)
-		if parent := trace.SpanFromContext(c.Context()); parent.IsRecording() {
-			tracer = parent.TracerProvider().Tracer(identity.TracerName)
-		}
-		ctx, span := tracer.Start(c.Context(), "http.request",
+		ctx, span := tracing.Tracer(c.Context(), identity.TracerName).Start(c.Context(), "http.request",
 			trace.WithSpanKind(trace.SpanKindServer),
 		)
 		defer span.End()
@@ -97,7 +113,7 @@ func Middleware(opts ...Option) fiber.Handler {
 		}, func(name string) string {
 			return c.Get(name)
 		})
-		ctx = identity.Apply(ctx, span, userID, projectID)
+		ctx = cfg.Attribute(ctx, span, userID, projectID)
 
 		span.SetAttributes(attribute.String("http.method", c.Method()))
 

@@ -2,9 +2,11 @@ package fiber
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	jwt "github.com/golang-jwt/jwt/v5"
@@ -14,17 +16,55 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/oluwajubelo1/otellix"
+	"github.com/oluwajubelo1/otellix/providers"
 )
 
-// unverifiedToken returns a JWT signed with a key the server never checks,
-// as a caller forging their identity would send.
-func unverifiedToken(t *testing.T, sub string) string {
+// serverKey is the key the server verifies tokens with. Tokens signed with
+// any other key are forged.
+var serverKey = []byte("server-key")
+
+func verifyWithServerKey() Option {
+	return WithVerifiedJWT(
+		func(*jwt.Token) (any, error) { return serverKey, nil },
+		jwt.WithValidMethods([]string{"HS256"}),
+	)
+}
+
+// token returns a JWT for sub signed with key, already expired if expired is
+// set. A nil key is one the server never checks, as a caller forging their
+// identity would use.
+func token(t *testing.T, sub string, key []byte, expired bool) string {
 	t.Helper()
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sub": sub}).SignedString([]byte("attacker-key"))
+	if key == nil {
+		key = []byte("attacker-key")
+	}
+	claims := jwt.MapClaims{"sub": sub}
+	if expired {
+		claims["exp"] = time.Now().Add(-time.Hour).Unix()
+	}
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
 	if err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
 	return tok
+}
+
+// refusal returns why a budget with per-user and per-project limits refuses
+// a call made with ctx: the Kind of UnverifiedIdentityError, "unattributed"
+// for an UnattributedCallError, or "" if the call is allowed.
+func refusal(ctx context.Context) string {
+	mock := &providers.MockProvider{ProviderName: "openai"}
+	budget := &otellix.BudgetConfig{PerUserLimit: 1, PerProjectLimit: 1}
+	_, err := otellix.Trace(ctx, mock, providers.CallParams{Model: "gpt-4o"}, otellix.WithBudgetConfig(budget))
+	var unverified *otellix.UnverifiedIdentityError
+	var unattributed *otellix.UnattributedCallError
+	switch {
+	case errors.As(err, &unverified):
+		return unverified.Kind
+	case errors.As(err, &unattributed):
+		return "unattributed"
+	}
+	return ""
 }
 
 func TestMiddlewareIdentity(t *testing.T) {
@@ -34,19 +74,25 @@ func TestMiddlewareIdentity(t *testing.T) {
 		authUser    string // set in c.Locals by a fake auth middleware
 		authProject string
 		jwtSub      string
-		header      string
+		jwtKey      []byte // signs the JWT; default: a key the server doesn't know
+		jwtExpired  bool
+		header      string // sent as X-Project-ID
 		wantUser    string
 		wantProject string
+		// wantRefused is why a budget with per-user and per-project limits
+		// refuses the call, as refusal returns it, or "" if it's allowed.
+		wantRefused string
 	}{
 		{
-			name:        "default reads JWT sub and project header",
+			name:        "default reads the JWT sub unverified, and no project header",
 			jwtSub:      "jwt_user",
 			header:      "header_project",
 			wantUser:    "jwt_user",
-			wantProject: "header_project",
+			wantRefused: "user",
 		},
 		{
-			name: "no credentials leaves identity empty",
+			name:        "no credentials leaves identity empty",
+			wantRefused: "unattributed",
 		},
 		{
 			name:        "context keys ignore caller-supplied JWT and header",
@@ -59,23 +105,46 @@ func TestMiddlewareIdentity(t *testing.T) {
 			wantProject: "verified_project",
 		},
 		{
-			name:   "context key with no verified user leaves user empty",
-			opts:   []Option{WithUserFromContext("user_id")},
-			jwtSub: "forged_user",
+			name:        "context key with no verified user leaves user empty",
+			opts:        []Option{WithUserFromContext("user_id")},
+			jwtSub:      "forged_user",
+			wantRefused: "unattributed",
 		},
 		{
-			name:        "custom claim and header",
-			opts:        []Option{WithJWTClaim("sub"), WithProjectHeader("X-Tenant-ID")},
-			jwtSub:      "jwt_user",
-			wantUser:    "jwt_user",
-			wantProject: "", // X-Project-ID is no longer read
+			name:        "project header is read when opted in, unverified",
+			opts:        []Option{WithUserFromContext("user_id"), WithProjectHeader("X-Project-ID")},
+			authUser:    "verified_user",
 			header:      "header_project",
+			wantUser:    "verified_user",
+			wantProject: "header_project",
+			wantRefused: "project",
+		},
+		{
+			name:     "verified JWT accepts a token signed with the server key",
+			opts:     []Option{verifyWithServerKey()},
+			jwtSub:   "signed_user",
+			jwtKey:   serverKey,
+			wantUser: "signed_user",
+		},
+		{
+			name:        "verified JWT rejects a forged signature",
+			opts:        []Option{verifyWithServerKey()},
+			jwtSub:      "forged_user",
+			wantRefused: "unattributed",
+		},
+		{
+			name:        "verified JWT rejects an expired token",
+			opts:        []Option{verifyWithServerKey()},
+			jwtSub:      "expired_user",
+			jwtKey:      serverKey,
+			jwtExpired:  true,
+			wantRefused: "unattributed",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var gotUser, gotProject string
+			var gotUser, gotProject, gotRefused string
 			app := fiber.New()
 			app.Use(func(c fiber.Ctx) error {
 				if tc.authUser != "" {
@@ -90,12 +159,13 @@ func TestMiddlewareIdentity(t *testing.T) {
 			app.Post("/generate", func(c fiber.Ctx) error {
 				gotUser = otellix.UserFromContext(c.Context())
 				gotProject = otellix.ProjectFromContext(c.Context())
+				gotRefused = refusal(c.Context())
 				return nil
 			})
 
 			req := httptest.NewRequest(http.MethodPost, "/generate", nil)
 			if tc.jwtSub != "" {
-				req.Header.Set("Authorization", "Bearer "+unverifiedToken(t, tc.jwtSub))
+				req.Header.Set("Authorization", "Bearer "+token(t, tc.jwtSub, tc.jwtKey, tc.jwtExpired))
 			}
 			if tc.header != "" {
 				req.Header.Set("X-Project-ID", tc.header)
@@ -106,6 +176,9 @@ func TestMiddlewareIdentity(t *testing.T) {
 
 			if gotUser != tc.wantUser || gotProject != tc.wantProject {
 				t.Errorf("got user=%q project=%q, want user=%q project=%q", gotUser, gotProject, tc.wantUser, tc.wantProject)
+			}
+			if gotRefused != tc.wantRefused {
+				t.Errorf("budgeted call refused for %q, want %q", gotRefused, tc.wantRefused)
 			}
 		})
 	}
@@ -128,7 +201,7 @@ func TestMiddlewareSpan(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/missing/42", nil)
-	req.Header.Set("Authorization", "Bearer "+unverifiedToken(t, "span_user"))
+	req.Header.Set("Authorization", "Bearer "+token(t, "span_user", nil, false))
 	if _, err := app.Test(req); err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -144,6 +217,7 @@ func TestMiddlewareSpan(t *testing.T) {
 
 	want := map[string]any{
 		"llm.user_id":         "span_user",
+		"llm.user_verified":   false,
 		"llm.user_attributed": true,
 		"http.method":         "GET",
 		"http.route":          "/missing/:id",
