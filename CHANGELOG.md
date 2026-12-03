@@ -6,9 +6,11 @@ All notable changes to Otellix are documented here. The format follows [Keep a C
 
 ### Fixed
 
+- **Streams through the OpenAI provider were charged for an estimate, not their usage.** OpenAI reports a stream's usage only when the request asks for it, with `stream_options.include_usage`, and the provider didn't ask. So every stream was charged for no input tokens, and one output token for each token streamed, however long its prompt. Streams now ask for their usage, and are charged for it, cached tokens included. OpenAI sends it in a last chunk, after the text, so with `FallbackBlock`, a stream whose usage takes it over a limit now ends on that chunk with a `BudgetExceededError`, rather than `io.EOF`. If an OpenAI-compatible server rejects `stream_options`, pass `option.WithJSONDel("stream_options")` to `openai.New`. See [OpenAI streams](docs/providers.md#openai-streams).
 - **Usage sent on the event that ends a stream was ignored.** A provider can send a stream's final token counts on the event it returns with `io.EOF`, or with an error, and `Stream.Recv` dropped them. The stream was charged for its estimate instead: one output token for each token streamed, and no input tokens. `providers.MockProvider` sends its usage that way, so in tests a stream cost what its five tokens did, whatever the mock's `Result`. Otellix now counts that usage in the cost it records, in spans, metrics, budgets and analytics. Tests that stream from the mock with a `Result` now see its cost, and the user's next call is checked against it, so a test that relied on the old, smaller cost needs updating. See [Token Tracking](docs/streaming.md#token-tracking).
 - `providers.MockProvider`'s streams report its `Result`'s cache tokens too, not just its input and output tokens.
 - The streaming guide described a `StreamEvent` with a `CostUSD` field, and said each event carries the stream's running tokens and cost. `StreamEvent` has no cost, and `Recv` returns each event as the provider sent it.
+- The providers guide's examples imported the wrong module path, `github.com/oluwajubelo/otellix`, and its OpenAI example called `openai.WithAPIKey`, which the provider doesn't have. They now import `github.com/oluwajubelo1/otellix`, and the OpenAI example passes `option.WithAPIKey` from OpenAI's Go SDK.
 
 ## [1.11.0] - 2026-12-03
 

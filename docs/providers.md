@@ -37,15 +37,39 @@ See [`cost.go`](../cost.go) for exact per-1M-token prices (July–August 2026 ra
 
 ### OpenAI
 ```go
-import "github.com/oluwajubelo/otellix/providers/openai"
+import (
+    "github.com/oluwajubelo1/otellix/providers/openai"
+    "github.com/openai/openai-go/option"
+)
 
-provider := openai.New(openai.WithAPIKey("your-key"))
+provider := openai.New(option.WithAPIKey("your-key"))
 ```
+
+Without `option.WithAPIKey`, the provider reads the key from the `OPENAI_API_KEY` environment variable. The options are those of OpenAI's Go SDK, so `option.WithBaseURL` points the provider at an OpenAI-compatible server.
+
+#### OpenAI streams
+
+OpenAI reports a stream's token usage only when the request asks for it, with `stream_options.include_usage`. The provider asks, so OpenAI sends the usage in a last chunk, after the text, and Otellix charges the stream for it, cached tokens included.
+
+Until that chunk arrives, Otellix estimates the stream's cost from its text, one output token for each token streamed, and checks the budget against that, as [Token Tracking](streaming.md#token-tracking) describes. So with `FallbackBlock`, a stream whose usage takes it over a limit is stopped on that last chunk, after its text: `Recv` returns a `BudgetExceededError` instead of `io.EOF`, and the stream is charged for its usage.
+
+If an OpenAI-compatible server rejects `stream_options`, take it out of the provider's requests:
+
+```go
+provider := openai.New(
+    option.WithBaseURL("http://localhost:8000/v1"),
+    option.WithJSONDel("stream_options"),
+)
+```
+
+Unless the server sends usage without being asked, its streams are then charged for an estimate: no input tokens, and one output token for each token streamed.
+
+> **Fixed in v1.11.1:** the provider didn't ask for a stream's usage, so OpenAI sent none, and every stream was charged for that estimate, however long its prompt.
 
 ### Anthropic
 ```go
 import (
-    "github.com/oluwajubelo/otellix/providers/anthropic"
+    "github.com/oluwajubelo1/otellix/providers/anthropic"
     "github.com/anthropics/anthropic-sdk-go/option"
 )
 
@@ -54,14 +78,14 @@ provider := anthropic.New(option.WithAPIKey("your-key"))
 
 ### Google Gemini
 ```go
-import "github.com/oluwajubelo/otellix/providers/gemini"
+import "github.com/oluwajubelo1/otellix/providers/gemini"
 
 provider, err := gemini.New(ctx, "your-api-key")
 ```
 
 ### Ollama (Local LLM)
 ```go
-import "github.com/oluwajubelo/otellix/providers/ollama"
+import "github.com/oluwajubelo1/otellix/providers/ollama"
 
 provider := ollama.New(ollama.WithBaseURL("http://localhost:11434"))
 ```

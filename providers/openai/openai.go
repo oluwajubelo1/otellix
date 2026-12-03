@@ -135,10 +135,15 @@ func (p *Provider) Stream(ctx context.Context, params providers.CallParams) (pro
 		}
 	}
 
-	// Build request params.
+	// Build request params. OpenAI sends a stream's usage only when
+	// stream_options.include_usage asks for it, in a last chunk with no
+	// choices. Without it, the stream's cost would be a guess.
 	reqParams := openaisdk.ChatCompletionNewParams{
 		Model:    openaisdk.ChatModel(model),
 		Messages: messages,
+		StreamOptions: openaisdk.ChatCompletionStreamOptionsParam{
+			IncludeUsage: openaisdk.Bool(true),
+		},
 	}
 	if params.MaxTokens > 0 {
 		reqParams.MaxCompletionTokens = openaisdk.Int(int64(params.MaxTokens))
@@ -176,7 +181,7 @@ func (s *openaiStream) Recv() (providers.StreamEvent, error) {
 		event.Token = chunk.Choices[0].Delta.Content
 	}
 
-	// OpenAI usually sends usage in the last chunk.
+	// The last chunk carries the usage that stream_options asked for.
 	if chunk.Usage.PromptTokens > 0 {
 		event.CacheReadTokens = int64(chunk.Usage.PromptTokensDetails.CachedTokens)
 		event.InputTokens = int64(chunk.Usage.PromptTokens) - event.CacheReadTokens
