@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -410,5 +411,93 @@ func TestRedisBudgetStoreWarnsOnLocalTime(t *testing.T) {
 
 	if got := errs(); len(got) != 1 || !strings.Contains(got[0], "named location") {
 		t.Fatalf("expected a warning about time.Local, got %q", got)
+	}
+}
+
+func TestRedisBudgetStoreListsItsBudgetKeys(t *testing.T) {
+	// A wildcard in the prefix matches only itself, not the sibling's keys.
+	prefix, sibling := "test:otellix:keys*", "test:otellix:keysX"
+	client := testClient(t, prefix)
+	testClient(t, sibling)
+	ctx := context.Background()
+
+	store := NewUniversalRedisBudgetStore(client, prefix, otellix.RollingWindow(time.Hour))
+	for key, amount := range map[string]float64{"user:1": 0.10, "project:a": 0.20, "unattributed": 0.30} {
+		store.AddSpend(ctx, key, amount)
+	}
+	NewUniversalRedisBudgetStore(client, sibling, otellix.RollingWindow(time.Hour)).AddSpend(ctx, "user:2", 0.40)
+
+	keys, err := store.BudgetKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The keys that record the window each kind of budget is counted over
+	// aren't budgets.
+	if want := []string{"project:a", "unattributed", "user:1"}; !slices.Equal(keys, want) {
+		t.Errorf("BudgetKeys returned %q, want %q", keys, want)
+	}
+}
+
+func TestRedisRingStoreListsItsBudgetKeys(t *testing.T) {
+	// A ring's store puts its prefix in a hash tag. testClient skips the test
+	// without a local Redis, and deletes the ring's keys afterwards.
+	testClient(t, "{test:otellix:ring}")
+	ring := redis.NewRing(&redis.RingOptions{Addrs: map[string]string{"one": "localhost:6379"}})
+	t.Cleanup(func() { _ = ring.Close() })
+	ctx := context.Background()
+
+	store := NewUniversalRedisBudgetStore(ring, "test:otellix:ring", otellix.RollingWindow(time.Hour))
+	store.AddSpend(ctx, "user:1", 0.10)
+
+	keys, err := store.BudgetKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"user:1"}; !slices.Equal(keys, want) {
+		t.Errorf("BudgetKeys returned %q, want %q", keys, want)
+	}
+}
+
+// TestRedisClusterStoreListsItsBudgetKeys lists a store's keys on a Redis
+// Cluster, scanning every master. Set OTELLIX_TEST_REDIS_CLUSTER_ADDRS to
+// the cluster's nodes to run it.
+func TestRedisClusterStoreListsItsBudgetKeys(t *testing.T) {
+	addrs := os.Getenv("OTELLIX_TEST_REDIS_CLUSTER_ADDRS")
+	if addrs == "" {
+		t.Skip("OTELLIX_TEST_REDIS_CLUSTER_ADDRS isn't set")
+	}
+	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: strings.Split(addrs, ",")})
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+
+	store := NewUniversalRedisBudgetStore(client, "test:otellix:cluster-keys", otellix.RollingWindow(time.Hour))
+	clean := func() {
+		for _, k := range []string{"user:1", "project:a", "_window:user", "_window:project"} {
+			client.Del(context.Background(), store.fullKey(k))
+		}
+	}
+	clean()
+	t.Cleanup(clean)
+	store.AddSpend(ctx, "user:1", 0.10)
+	store.AddSpend(ctx, "project:a", 0.20)
+
+	keys, err := store.BudgetKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"project:a", "user:1"}; !slices.Equal(keys, want) {
+		t.Errorf("BudgetKeys returned %q, want %q", keys, want)
+	}
+}
+
+func TestEscapeGlob(t *testing.T) {
+	for prefix, want := range map[string]string{
+		"otellix:budget": "otellix:budget",
+		"{app}:otellix":  "{app}:otellix",
+		`a*b?c[d]e\f`:    `a\*b\?c\[d\]e\\f`,
+	} {
+		if got := escapeGlob(prefix); got != want {
+			t.Errorf("escapeGlob(%q) = %q, want %q", prefix, got, want)
+		}
 	}
 }

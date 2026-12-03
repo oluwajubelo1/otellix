@@ -115,7 +115,29 @@ func (s *redisStore) Release(ctx context.Context, id string, keys []string) {
 	store.Release(ctx, id, keys)
 }
 
+// BudgetKeys returns the keys that hold spend.
+func (s *redisStore) BudgetKeys(ctx context.Context) ([]string, error) {
+	store, err := s.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return store.BudgetKeys(ctx)
+}
+
+// ping checks that the store's Redis connection can be reached. GetSpend
+// returns 0 when it can't, which a report would show as nothing spent.
+func (s *redisStore) ping(ctx context.Context) error {
+	client, err := s.client(ctx)
+	if err != nil {
+		return err
+	}
+
+	return client.Ping(ctx).Err()
+}
+
 var (
 	_ otellix.BudgetStore    = (*redisStore)(nil)
 	_ otellix.BudgetReserver = (*redisStore)(nil)
+	_ otellix.BudgetLister   = (*redisStore)(nil)
 )

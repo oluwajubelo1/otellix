@@ -108,18 +108,8 @@ func TestCallsWhoseContextLacksTheApplicationRunAndAreReported(t *testing.T) {
 }
 
 func TestBudgetsInARedisClusterHoldEachCallAgainstEveryLimit(t *testing.T) {
-	addrs := os.Getenv("OTELLIX_TEST_REDIS_CLUSTER_ADDRS")
-	if addrs == "" {
-		t.Skip("OTELLIX_TEST_REDIS_CLUSTER_ADDRS isn't set")
-	}
-	cfg := laraveltest.Config()
-	var nodes []string
-	for addr := range strings.SplitSeq(addrs, ",") {
-		nodes = append(nodes, "redis://"+addr)
-	}
-	cfg.Redis.Connections["budgets"] = config.RedisConnection{Cluster: nodes}
 	prefix := newPrefix()
-	a := newApp(t, laravel.Options{Config: cfg}, func(cfg *otellixlaravel.Config) {
+	a := newApp(t, laravel.Options{Config: clusterConfig(t)}, func(cfg *otellixlaravel.Config) {
 		cfg.Project = teamOf
 	}, laraveltest.Env(map[string]string{
 		"OTELLIX_USER_LIMIT":       limit,
@@ -140,6 +130,26 @@ func TestBudgetsInARedisClusterHoldEachCallAgainstEveryLimit(t *testing.T) {
 	if got := errs(); len(got) != 0 {
 		t.Errorf("the OpenTelemetry error handler got %q, want nothing", got)
 	}
+}
+
+// clusterConfig returns the tests' configuration with a Redis connection
+// named budgets to the Redis Cluster whose nodes
+// OTELLIX_TEST_REDIS_CLUSTER_ADDRS lists, such as
+// localhost:7101,localhost:7102. It skips the test if that isn't set.
+func clusterConfig(t *testing.T) *config.Config {
+	t.Helper()
+	addrs := os.Getenv("OTELLIX_TEST_REDIS_CLUSTER_ADDRS")
+	if addrs == "" {
+		t.Skip("OTELLIX_TEST_REDIS_CLUSTER_ADDRS isn't set")
+	}
+	cfg := laraveltest.Config()
+	var nodes []string
+	for addr := range strings.SplitSeq(addrs, ",") {
+		nodes = append(nodes, "redis://"+addr)
+	}
+	cfg.Redis.Connections["budgets"] = config.RedisConnection{Cluster: nodes}
+
+	return cfg
 }
 
 // newPrefix returns a Redis key prefix that no other test uses.

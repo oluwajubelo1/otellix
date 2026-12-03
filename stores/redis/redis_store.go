@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -195,6 +196,10 @@ func (s *RedisBudgetStore) fullKey(key string) string {
 	return fmt.Sprintf("%s:%s", s.prefix, key)
 }
 
+// windowKeyPrefix starts the keys that record the window each namespace of
+// budgets is counted over, which aren't budgets themselves.
+const windowKeyPrefix = "_window:"
+
 // pruneBefore returns the Unix time before which no window of this kind
 // could count spend.
 func (s *RedisBudgetStore) pruneBefore(now time.Time) int64 {
@@ -210,7 +215,7 @@ func (s *RedisBudgetStore) checkWindow(ctx context.Context, key string) {
 		return
 	}
 	mine := s.window.String()
-	previous, err := windowScript.Run(ctx, s.client, []string{s.fullKey("_window:" + namespace)}, mine, keyTTLSeconds(s.window.MaxAge())).Text()
+	previous, err := windowScript.Run(ctx, s.client, []string{s.fullKey(windowKeyPrefix + namespace)}, mine, keyTTLSeconds(s.window.MaxAge())).Text()
 	if err != nil || previous == mine {
 		return // redis.Nil means no instance has recorded a window yet
 	}
@@ -294,8 +299,64 @@ func (s *RedisBudgetStore) Release(ctx context.Context, id string, keys []string
 	_, _ = pipe.Exec(ctx)
 }
 
-// Verify that RedisBudgetStore implements otellix.BudgetStore and otellix.BudgetReserver.
+// BudgetKeys returns the budget keys under the store's prefix, such as
+// "user:42". It finds them with SCAN, which doesn't block Redis: on every
+// master of a Redis Cluster, and on every shard of a Ring.
+func (s *RedisBudgetStore) BudgetKeys(ctx context.Context) ([]string, error) {
+	var (
+		mu   sync.Mutex
+		keys []string
+	)
+	scan := func(ctx context.Context, node redis.Cmdable) error {
+		iter := node.Scan(ctx, 0, escapeGlob(s.prefix)+":*", 1000).Iterator()
+		for iter.Next(ctx) {
+			key := strings.TrimPrefix(iter.Val(), s.prefix+":")
+			if strings.HasPrefix(key, windowKeyPrefix) {
+				continue
+			}
+			mu.Lock()
+			keys = append(keys, key)
+			mu.Unlock()
+		}
+		return iter.Err()
+	}
+
+	var err error
+	switch client := s.client.(type) {
+	case *redis.ClusterClient:
+		err = client.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error { return scan(ctx, node) })
+	case *redis.Ring:
+		err = client.ForEachShard(ctx, func(ctx context.Context, node *redis.Client) error { return scan(ctx, node) })
+	default:
+		err = scan(ctx, s.client)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("otellix: listing the keys of Redis budget store %q: %w", s.prefix, err)
+	}
+
+	// SCAN may return a key more than once.
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
+}
+
+// escapeGlob escapes the characters that SCAN's MATCH pattern treats as
+// wildcards, so a prefix matches only itself.
+func escapeGlob(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '*', '?', '[', ']', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// Verify that RedisBudgetStore implements otellix.BudgetStore,
+// otellix.BudgetReserver and otellix.BudgetLister.
 var (
 	_ otellix.BudgetStore    = (*RedisBudgetStore)(nil)
 	_ otellix.BudgetReserver = (*RedisBudgetStore)(nil)
+	_ otellix.BudgetLister   = (*RedisBudgetStore)(nil)
 )

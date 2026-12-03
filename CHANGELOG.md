@@ -2,6 +2,14 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [Unreleased]
+
+### Added
+
+- **`BudgetEnforcer.Spenders`, which lists every budget with spend in its window, the highest spend first**: each user's, each project's, and the one that calls with no user share. Each comes as a `BudgetSpend`, with the user or project, what's been spent, holds included, the limit, and when the budget resets. `UserSpend` and `ProjectSpend` look up one budget. Use them to show spend on an admin page or in a report. See [Seeing what's been spent](docs/budget-guardrails.md#seeing-whats-been-spent).
+- `BudgetLister`, which a budget store implements to list the budgets it holds, as `Spenders` needs. `InMemoryBudgetStore` and the Redis store implement it. The Redis store finds its keys with `SCAN`, on every node of a Redis Cluster or Ring, so listing doesn't hold Redis up. A store of your own needs a `BudgetKeys` method: see [Stores that can list their budgets](docs/budget-guardrails.md#stores-that-can-list-their-budgets).
+- **In the Laravel Go package, an `otellix:spend` command**, which lists the budgets with the most spend in the current window, with what's left of each limit and when it resets. `--user` and `--project` look up one budget, and `--top` says how many to list. It reads spend from Redis, so it needs `OTELLIX_BUDGET_STORE=redis`. With the memory store, it says why it can't see your servers' spend rather than show an empty table. Released as `integrations/laravelgo` v0.5.0, which requires this release. See [Seeing what's been spent](docs/laravel-go.md#seeing-whats-been-spent).
+
 ## [1.10.0] - 2026-12-03
 
 ### Added
@@ -122,6 +130,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.10.0...HEAD
 [1.10.0]: https://github.com/oluwajubelo1/otellix/compare/v1.9.0...v1.10.0
 [integrations/laravelgo v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.2.0...integrations/laravelgo/v0.3.0
 [1.9.0]: https://github.com/oluwajubelo1/otellix/compare/v1.8.0...v1.9.0
