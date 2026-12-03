@@ -141,6 +141,7 @@ Otellix populates your spans with industry-standard attributes:
 
 ## 📖 Deep Dives
 *   [**Architecture**](docs/architecture.md) — How Otellix fits into the OTel ecosystem.
+*   [**Tracer Providers**](docs/tracer-providers.md) — Which provider records Otellix's spans, and using Otellix in apps that trace with their own.
 *   [**Budget Guardrails**](docs/budget-guardrails.md) — Limits, fallback actions, Redis & InMemory stores.
 *   [**Budget Reservations & Cost Estimates**](docs/budget-reservations.md) — Keeping concurrent calls within a limit, and how costs are estimated.
 *   [**Budget Windows**](docs/budget-windows.md) — Rolling, daily and monthly budgets, time zones and resets.

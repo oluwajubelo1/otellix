@@ -44,6 +44,8 @@ Otellix maps all provider-specific terminology into a single, standardized set o
 
 Otellix is designed to be **backend-agnostic**. As long as you have an OpenTelemetry collector or exporter configured (e.g., OTLP), Otellix will ship metrics and traces to your preferred dashboard.
 
+Spans go to the provider of the span already in the call's context, such as your request span, and to the global provider when there isn't one. Metrics always go to the global meter provider. See [Tracer Providers](tracer-providers.md).
+
 ### Local Development Modes
 
 Two dev helpers make traces visible without a backend:
