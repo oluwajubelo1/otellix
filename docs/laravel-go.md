@@ -3,7 +3,7 @@
 [Laravel Go](https://github.com/laravel/go-framework) is Laravel's framework for Go. Otellix's Laravel Go package installs Otellix in a Laravel Go application with one line. After that, each LLM call you make through it is:
 
 - **charged to the signed-in user**, and to their project if you say how to find it;
-- **kept within a budget** that you set in `.env`;
+- **kept within a budget** that you set in `.env`, answering *429 Too Many Requests* once it runs out;
 - **traced inside the request**, job or command that made it, in the same trace as its database queries.
 
 This guide covers installing the package, making calls, budgets, tracing, and testing.
@@ -91,6 +91,8 @@ func Summarise(r *web.Request) *web.Response {
 
 It takes the same options as `otellix.Trace`, such as `otellix.WithFeatureID`. They apply after the package's own options, so a call can override them.
 
+If a budget refuses the call, `err` is Laravel's *429 Too Many Requests* error, so `web.Fail(err)` answers 429. See [What happens over a limit](#what-happens-over-a-limit).
+
 For a streamed call, use `otellixlaravel.TraceStream` and read the stream until `io.EOF`:
 
 ```go
@@ -106,11 +108,13 @@ for {
 		break
 	}
 	if err != nil {
-		return web.Fail(err)
+		return web.Fail(otellixlaravel.HTTPError(err))
 	}
-	// Send event.Token to the browser...
+	// Add event.Token to the answer...
 }
 ```
+
+`TraceStream` returns a budget's refusal as a 429, as `Trace` does. A budget can also cut a stream off part way, when the answer runs past what the budget can still cover. `Recv` then returns the `*otellix.BudgetExceededError` on its own, so pass its error through `otellixlaravel.HTTPError`, as above, to answer 429 too. If you've already sent part of the answer to the browser, its status went with it, so end the stream with a message the user understands instead.
 
 The functions take any context from your application, not only a request. In a queued job, command or event listener, pass the `ctx` it receives.
 
@@ -206,28 +210,88 @@ A limit of `0` means no limit. Durations use Go's format, so 30 days is `720h`, 
 
 ### What happens over a limit
 
-With `block`, the default, a call that would go over a limit isn't sent to the provider. `Trace` returns a `*otellix.BudgetExceededError` instead. It holds the user and project, what they've spent, the limit, and when the window resets. Answer with something your users understand, such as a 429 with a `Retry-After` header:
+With `block`, the default, a call that would go over a limit isn't sent to the provider. `Trace` returns Laravel's *429 Too Many Requests* error instead, so `web.Fail(err)` answers the way Laravel answers any 429:
+
+- A request that expects JSON, and any request to a route in `routes/api.go`, gets `{"message": "Too Many Requests"}`.
+- Any other request gets your `resources/views/errors/429.html` view if you have one, or else your `errors/4xx.html` view, or else Laravel's error page. See Laravel's [error pages](https://github.com/laravel/go-framework/blob/0.x/docs/errors.md#error-pages).
+
+Either way, the response has a `Retry-After` header with the number of seconds until the budget resets: the start of the next day or month for a calendar window, or, for a rolling window, when the oldest spend in it stops counting. Neither shows the user, project, spend or limit.
+
+A refusal is an [expected outcome](https://github.com/laravel/go-framework/blob/0.x/docs/errors.md#failures-and-expected-outcomes), like a 404, not a failure of your application, so Laravel doesn't log it or report it to your error tracker.
+
+With `notify`, the call runs anyway, and the overrun is recorded on its span as a `budget.exceeded` event. Use it to watch spend before you start blocking.
+
+With `downgrade`, a call over the limit switches to `OTELLIX_FALLBACK_MODEL`, such as `gpt-4o-mini`, and runs.
+
+#### Answering in your own words
+
+The 429 wraps the `*otellix.BudgetExceededError`, which holds the user and project, what they've spent, the limit, and `ResetAt`, when the budget resets. To answer a refusal your own way, find it with `errors.AsType` in your application's [`Render` function](https://github.com/laravel/go-framework/blob/0.x/docs/errors.md#rendering-errors). For example, this one tells API clients when they can try again, and leaves browsers, and every other error, to Laravel:
 
 ```go
-result, err := otellixlaravel.Trace(r, llm, params)
+func renderError(r *web.Request, err error) *web.Response {
+	exceeded, ok := errors.AsType[*otellix.BudgetExceededError](err)
+	if !ok || !r.ExpectsJSON() {
+		return nil
+	}
 
-var exceeded *otellix.BudgetExceededError
-if errors.As(err, &exceeded) {
+	// Whole seconds, rounded up, as Laravel's rate limits give them.
+	retryAfter := max(int(math.Ceil(time.Until(exceeded.ResetAt).Seconds())), 1)
+
 	return web.JSON(map[string]any{
 		"message":   "You've used today's AI allowance.",
 		"resets_at": exceeded.ResetAt,
 	}).
 		WithStatus(http.StatusTooManyRequests).
-		WithHeader("Retry-After", strconv.Itoa(int(time.Until(exceeded.ResetAt).Seconds())))
-}
-if err != nil {
-	return web.Fail(err)
+		WithHeader("Retry-After", strconv.Itoa(retryAfter))
 }
 ```
 
-With `notify`, the call runs anyway, and the overrun is recorded on its span as a `budget.exceeded` event. Use it to watch spend before you start blocking.
+Laravel only adds the error's `Retry-After` header to responses it renders itself, so a `Render` function sets its own, along with the status. To show `ResetAt` in the user's time zone, see [Showing reset times to users](budget-windows.md#showing-reset-times-to-users).
 
-With `downgrade`, a call over the limit switches to `OTELLIX_FALLBACK_MODEL`, such as `gpt-4o-mini`, and runs.
+#### Refusals from streams and the SDK
+
+`Trace` and `TraceStream` return a refusal as the 429. Two other places return the `*otellix.BudgetExceededError` on its own, which `web.Fail` would answer with a 500 and report as a failure:
+
+- `Recv`, when a budget cuts a stream off part way. See [Making LLM calls](#making-llm-calls).
+- An SDK call through Otellix's SDK middleware. See [Otellix's SDK middleware](#otellixs-sdk-middleware).
+
+Pass their errors through `otellixlaravel.HTTPError`. It turns a budget's refusal into the same 429, and returns any other error as it is:
+
+```go
+return web.Fail(otellixlaravel.HTTPError(err))
+```
+
+#### In queued jobs
+
+A job whose call a budget refuses fails, as it would with any other error, and the worker retries it if the job's options allow. It doesn't wait on the queue, as a job that a [rate limit](https://github.com/laravel/go-framework/blob/0.x/docs/rate-limiting.md#outside-a-request) refuses does, because a budget can take a day or a month to reset.
+
+Since a refusal is an expected outcome, Laravel doesn't report the failed job to your error tracker. The job is still in the [failed jobs table](https://github.com/laravel/go-framework/blob/0.x/docs/queues.md#failed-jobs), with the budget's details in its error:
+
+```text
+Too Many Requests: budget exceeded: user=42 project= spend=$2.0130 limit=$2.0000 resets=2026-12-04T09:15:00Z
+```
+
+Its [`Failed` method](https://github.com/laravel/go-framework/blob/0.x/docs/queues.md#handling-failures) runs too, so you can tell the user their work wasn't done.
+
+To wait for the budget instead, check for the refusal with `errors.AsType`, and release the job until the budget resets. Each release counts toward the job's `Tries`, so give it a `RetryFor` longer than your budget window instead:
+
+```go
+func (SummariseTicket) JobOptions() queue.Options {
+	return queue.Options{RetryFor: 48 * time.Hour}
+}
+
+func (j SummariseTicket) Handle(ctx context.Context) error {
+	_, err := otellixlaravel.Trace(ctx, llm, params,
+		otellix.WithUserID(strconv.FormatInt(j.UserID, 10)),
+	)
+	if exceeded, ok := errors.AsType[*otellix.BudgetExceededError](err); ok {
+		return queue.Release(time.Until(exceeded.ResetAt))
+	}
+	return err
+}
+```
+
+With a rolling window, the job may come back to find the user still over their limit, since only the oldest spend has stopped counting. It then waits again, until its `RetryFor` runs out.
 
 ### Calls with no user
 
@@ -385,7 +449,12 @@ client := openai.NewClient(
 )
 
 completion, err := client.Chat.Completions.New(otellixlaravel.Context(r), params)
+if err != nil {
+	return web.Fail(otellixlaravel.HTTPError(err))
+}
 ```
+
+The SDK returns a budget's refusal as the `*otellix.BudgetExceededError` on its own, so pass its errors through `otellixlaravel.HTTPError` to answer *429 Too Many Requests*, as `Trace` does. See [What happens over a limit](#what-happens-over-a-limit).
 
 `From` returns the package's service for the application in the context, and `Options` returns its options: the budget, then `Config.Options`. Build the client once per application rather than per request if you can, such as in one of your application's [services](https://github.com/laravel/go-framework/blob/0.x/docs/services.md).
 
@@ -397,7 +466,11 @@ In tests, the package works as it does in production. Each application that `lar
 func TestSummariesStopAtTheUsersLimit(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{"OTELLIX_USER_LIMIT": "0.01"}))
 
-	// ...sign in a user, call the route until it answers 429...
+	// ...sign in a user, and call the route until their budget runs out...
+
+	client.GetJSON("/summaries").
+		AssertTooManyRequests().
+		AssertHeaderPresent("Retry-After")
 }
 ```
 
@@ -416,6 +489,12 @@ The application calls the package but didn't list it. Add `otellixlaravel.New()`
 
 **Calls aren't charged to the signed-in user.**
 Check that you passed the request, or a context made from it, and not `context.Background()`. Check that the route runs your auth middleware, such as `auth.Session` or an `auth.Via` guard. And check that your code didn't attach another user with `otellix.ContextWithUser`, which wins.
+
+**A call over a budget answers 500, not 429, and is reported as a failure.**
+The error came from `Recv`, part way through a stream, or from an SDK call through Otellix's SDK middleware. Both return the budget's error on its own. Pass it through `otellixlaravel.HTTPError`: see [Refusals from streams and the SDK](#refusals-from-streams-and-the-sdk).
+
+**Jobs that a budget refused aren't in your error tracker.**
+A refusal is an expected outcome, which Laravel doesn't report. The jobs are in the failed jobs table. See [In queued jobs](#in-queued-jobs).
 
 **Jobs or guests get `*otellix.UnattributedCallError`.**
 `OTELLIX_USER_LIMIT` is set without `OTELLIX_UNATTRIBUTED_LIMIT`. See [Calls with no user](#calls-with-no-user).
