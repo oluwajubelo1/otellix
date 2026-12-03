@@ -120,16 +120,8 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 		defer reservation.Release(ctx)
 
 		if !allowed {
-			switch cfg.BudgetConfig.FallbackAction {
-			case FallbackBlock:
-				return providers.CallResult{}, enforcer.BudgetErrorContext(ctx, cfg.UserID, cfg.ProjectID)
-			case FallbackDowngrade:
-				if cfg.downgrade(&params) {
-					if err := cfg.unpricedError(); err != nil {
-						return providers.CallResult{}, err
-					}
-				}
-				// FallbackNotify: proceed, we'll add a warning event after the call.
+			if err := cfg.overBudget(ctx, enforcer, &params); err != nil {
+				return providers.CallResult{}, err
 			}
 		}
 	}
@@ -158,6 +150,28 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 	}
 
 	return traceCall(ctx, provider, params, cfg, enforcer, reservation, "")
+}
+
+// overBudget applies the budget's FallbackAction to a call whose estimated
+// cost doesn't fit, and reports the call to OnExceeded. It returns the error
+// the call fails with, if it does.
+func (c *Config) overBudget(ctx context.Context, enforcer *BudgetEnforcer, params *providers.CallParams) error {
+	switch c.BudgetConfig.FallbackAction {
+	case FallbackBlock:
+		refusal := enforcer.BudgetErrorContext(ctx, c.UserID, c.ProjectID)
+		enforcer.reportExceeded(ctx, c.UserID, c.ProjectID, FallbackBlock, refusal)
+		return refusal
+	case FallbackDowngrade:
+		if c.downgrade(params) {
+			enforcer.reportExceeded(ctx, c.UserID, c.ProjectID, FallbackDowngrade, nil)
+			return c.unpricedError()
+		}
+	}
+
+	// FallbackNotify, or a downgrade with no fallback model: the call runs
+	// as it is, and Trace adds a warning event after it if no budget is left.
+	enforcer.reportExceeded(ctx, c.UserID, c.ProjectID, FallbackNotify, nil)
+	return nil
 }
 
 // downgrade switches the call to the budget's fallback model, if one is set,

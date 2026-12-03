@@ -244,5 +244,6 @@ func (c *Config) budget() *otellix.BudgetConfig {
 		FallbackAction:    c.Action,
 		FallbackModel:     c.FallbackModel,
 		Store:             store,
+		OnExceeded:        dispatchExceeded,
 	}
 }
