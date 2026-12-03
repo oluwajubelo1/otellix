@@ -2,11 +2,13 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
-## [Unreleased]
+## [integrations/laravelgo v0.3.0] - 2026-12-03
+
+This release is of the Laravel Go package alone. Otellix itself stays at v1.9.0.
 
 ### Added
 
-- **In the Laravel Go package, a call over a budget answers 429 Too Many Requests.** `otellixlaravel.Trace` and `TraceStream` return a budget's refusal as Laravel's 429 error, with a `Retry-After` header holding the seconds until the budget resets. So the `web.Fail(err)` a handler already has answers the way Laravel answers any 429: `{"message": "Too Many Requests"}` to a request that expects JSON, and otherwise the application's `errors/429.html` view or Laravel's error page. Neither shows the user's spend or limit. Released as `integrations/laravelgo` v0.3.0. See [What happens over a limit](docs/laravel-go.md#what-happens-over-a-limit).
+- **In the Laravel Go package, a call over a budget answers 429 Too Many Requests.** `otellixlaravel.Trace` and `TraceStream` return a budget's refusal as Laravel's 429 error, with a `Retry-After` header holding the seconds until the budget resets. So the `web.Fail(err)` a handler already has answers the way Laravel answers any 429: `{"message": "Too Many Requests"}` to a request that expects JSON, and otherwise the application's `errors/429.html` view or Laravel's error page. Neither shows the user's spend or limit. See [What happens over a limit](docs/laravel-go.md#what-happens-over-a-limit).
 - `otellixlaravel.HTTPError`, which turns a budget's refusal from anywhere else into the same 429, and returns any other error as it is. `Recv` returns a refusal part way through a stream on its own, and so does an SDK call through the SDK middleware.
 
 ### Changed
@@ -107,7 +109,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
-[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.9.0...HEAD
+[integrations/laravelgo v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.2.0...integrations/laravelgo/v0.3.0
 [1.9.0]: https://github.com/oluwajubelo1/otellix/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/oluwajubelo1/otellix/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/oluwajubelo1/otellix/compare/v1.6.1...v1.7.0
