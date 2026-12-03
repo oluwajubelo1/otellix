@@ -22,12 +22,26 @@ const (
 	// FallbackBlock returns a BudgetExceededError immediately — the LLM is never called.
 	FallbackBlock FallbackAction = iota
 
-	// FallbackNotify calls the LLM but emits a budget.exceeded event on the span.
+	// FallbackNotify calls the LLM anyway. If the call leaves no budget, its
+	// span gets a budget.warning event.
 	FallbackNotify
 
 	// FallbackDowngrade swaps to a cheaper model (Config.FallbackModel) and proceeds.
 	FallbackDowngrade
 )
+
+// String returns the action's name: "block", "notify" or "downgrade".
+func (a FallbackAction) String() string {
+	switch a {
+	case FallbackBlock:
+		return "block"
+	case FallbackNotify:
+		return "notify"
+	case FallbackDowngrade:
+		return "downgrade"
+	}
+	return "FallbackAction(" + strconv.Itoa(int(a)) + ")"
+}
 
 // BudgetConfig holds budget enforcement settings.
 type BudgetConfig struct {
@@ -106,6 +120,20 @@ type BudgetConfig struct {
 	// their own, so their spend still counts towards budgets. It takes
 	// precedence over UnpricedModel.
 	UnpricedModelPrice *PricingEntry
+
+	// OnExceeded, if set, is called when a call goes over a limit: before it
+	// starts, if its estimated cost doesn't fit, or part way through a
+	// stream that runs past what the budget can cover. It's called at most
+	// once per call, with the call's context, after Otellix has decided what
+	// to do about the call and before Trace, TraceStream or Recv returns. So
+	// keep it quick, and hand slow work, such as sending an email, to a
+	// queue or a goroutine. A call that fits its estimate but costs more
+	// doesn't call it, though the next call over the limit does.
+	//
+	// Calls made with the context it gets don't call OnExceeded again, for
+	// this budget or any other, so it can't set off an endless chain by
+	// making an LLM call charged to the same budget.
+	OnExceeded func(ctx context.Context, exceeded BudgetExceeded)
 }
 
 // UnpricedModelAction determines what happens when a budgeted call uses a
@@ -280,6 +308,33 @@ func (e *BudgetExceededError) Error() string {
 		e.UserID, e.ProjectID, e.CurrentSpend, e.Limit, e.ResetAt.Format(time.RFC3339))
 }
 
+// BudgetExceeded describes a call that went over a budget limit, for
+// BudgetConfig.OnExceeded. It holds what the BudgetExceededError of a
+// refused call holds, and what Otellix did about the call.
+type BudgetExceeded struct {
+	// UserID and ProjectID are the call's user and project.
+	UserID    string
+	ProjectID string
+	// Limit is the limit the call went over, and CurrentSpend what was spent
+	// against it, including the holds of calls still running. With several
+	// limits, it's the one with the least left.
+	CurrentSpend float64
+	Limit        float64
+	// ResetAt is when the limit's spend starts to drop: the start of the
+	// next day or month for a calendar window, or, for a rolling window, when
+	// the oldest spend in it stops counting.
+	ResetAt time.Time
+	// Action is what Otellix did about the call. FallbackBlock refused it,
+	// or cut its stream off. FallbackNotify let it run. FallbackDowngrade
+	// switched it to the fallback model.
+	//
+	// Action can differ from the budget's FallbackAction. A call that
+	// FallbackDowngrade can't switch, because there's no fallback model,
+	// runs as it is, and so does a stream that goes over part way, since it
+	// can't change model once it's running. Both have FallbackNotify.
+	Action FallbackAction
+}
+
 // spendEntry holds a key's spend as time-ordered buckets, plus the holds of
 // calls still in flight.
 type spendEntry struct {
@@ -450,6 +505,30 @@ type BudgetEnforcer struct {
 	userStore    BudgetStore
 	projectStore BudgetStore
 	split        bool
+}
+
+// reportingExceeded marks the context that OnExceeded gets, so calls made
+// with it don't call OnExceeded again.
+type reportingExceeded struct{}
+
+// reportExceeded calls the budget's OnExceeded, if it's set, for a call
+// that went over a limit, with what Otellix did about it. budget describes
+// the limit, if the caller has already built it to return, or is nil.
+func (e *BudgetEnforcer) reportExceeded(ctx context.Context, userID, projectID string, action FallbackAction, budget *BudgetExceededError) {
+	if e.config.OnExceeded == nil || ctx.Value(reportingExceeded{}) != nil {
+		return
+	}
+	if budget == nil {
+		budget = e.BudgetErrorContext(ctx, userID, projectID)
+	}
+	e.config.OnExceeded(context.WithValue(ctx, reportingExceeded{}, true), BudgetExceeded{
+		UserID:       budget.UserID,
+		ProjectID:    budget.ProjectID,
+		CurrentSpend: budget.CurrentSpend,
+		Limit:        budget.Limit,
+		ResetAt:      budget.ResetAt,
+		Action:       action,
+	})
 }
 
 // defaultStoreMu guards the lazy creation of a config's default store, so

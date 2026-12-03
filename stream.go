@@ -30,6 +30,9 @@ type Stream struct {
 	// overLimit is set once the stream couldn't cover its cost but carried
 	// on, under FallbackNotify or FallbackDowngrade.
 	overLimit bool
+	// exceeded is set when the stream went over a limit before it started,
+	// which OnExceeded has already been told about.
+	exceeded bool
 
 	// Aggregated metrics
 	inputTokens      int64
@@ -63,6 +66,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	var enforcer *BudgetEnforcer
 	var reservation *Reservation
 	var covered float64
+	var exceeded bool
 	if cfg.BudgetConfig != nil {
 		enforcer = NewBudgetEnforcer(cfg.BudgetConfig)
 		if err := cfg.identityError(); err != nil {
@@ -80,16 +84,10 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		if allowed {
 			covered = estimate
 		} else {
-			switch cfg.BudgetConfig.FallbackAction {
-			case FallbackBlock:
-				return nil, enforcer.BudgetErrorContext(ctx, cfg.UserID, cfg.ProjectID)
-			case FallbackDowngrade:
-				if cfg.downgrade(&params) {
-					if err := cfg.unpricedError(); err != nil {
-						return nil, err
-					}
-				}
+			if err := cfg.overBudget(ctx, enforcer, &params); err != nil {
+				return nil, err
 			}
+			exceeded = true
 		}
 	}
 
@@ -141,6 +139,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		pricing:  pricing,
 		holds:    holdsOf(reservation),
 		covered:  covered,
+		exceeded: exceeded,
 		start:    start,
 	}, nil
 }
@@ -191,7 +190,13 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
 			s.span.AddEvent("budget.aborted")
 			_ = s.Close() // the budget error is what the caller needs
-			return evt, s.enforcer.BudgetErrorContext(s.ctx, s.cfg.UserID, s.cfg.ProjectID)
+			refusal := s.enforcer.BudgetErrorContext(s.ctx, s.cfg.UserID, s.cfg.ProjectID)
+			s.enforcer.reportExceeded(s.ctx, s.cfg.UserID, s.cfg.ProjectID, FallbackBlock, refusal)
+			return evt, refusal
+		}
+		if !s.exceeded {
+			// A running stream can't change model, so it carries on.
+			s.enforcer.reportExceeded(s.ctx, s.cfg.UserID, s.cfg.ProjectID, FallbackNotify, nil)
 		}
 		s.overLimit = true
 	}
