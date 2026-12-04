@@ -152,7 +152,12 @@ func holdsOf(r *Reservation) []*Reservation {
 	return []*Reservation{r}
 }
 
-// Recv returns the next token from the stream and updates budget/telemetry.
+// Recv returns the stream's next event, and adds its tokens to the stream's
+// cost. When an event's token takes the cost past what the budget can still
+// cover, a budget with FallbackBlock closes the stream, and Recv returns the
+// event with a *BudgetExceededError. Usage that comes after the last token,
+// as OpenAI and Anthropic send it, is charged when the stream ends, without
+// that check.
 func (s *Stream) Recv() (providers.StreamEvent, error) {
 	evt, err := s.base.Recv()
 	if err != nil {
@@ -172,7 +177,15 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 
 	s.count(evt)
 
-	if s.enforcer != nil && !s.overLimit && !s.cover() {
+	// Check the budget when an event brings a token, which is what a cutoff
+	// stops. An event with none, such as one with only usage, may come
+	// after the stream's text is complete, as OpenAI's last chunk and
+	// Anthropic's message_delta do. Cutting the stream off there would stop
+	// nothing, and refuse an answer that's been paid for. If the stream
+	// ends after it, its usage is charged without a check, as usage sent
+	// with io.EOF is. If the stream goes on, the check on the next token
+	// counts it.
+	if s.enforcer != nil && evt.Token != "" && !s.overLimit && !s.cover() {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
 			s.span.AddEvent("budget.aborted")
 			_ = s.Close() // the budget error is what the caller needs

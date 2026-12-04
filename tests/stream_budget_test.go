@@ -189,6 +189,152 @@ func (p *tokenStreamProvider) Stream(ctx context.Context, params providers.CallP
 	return &tokenStream{events: p.events, tokensPerEvent: p.tokensPerEvent, err: p.err, last: p.last}, nil
 }
 
+// eventStream returns its events in turn, then io.EOF.
+type eventStream struct {
+	events []providers.StreamEvent
+	sent   int
+}
+
+func (s *eventStream) Recv() (providers.StreamEvent, error) {
+	if s.sent == len(s.events) {
+		return providers.StreamEvent{}, io.EOF
+	}
+	s.sent++
+	return s.events[s.sent-1], nil
+}
+
+func (s *eventStream) Close() error { return nil }
+
+// eventStreamProvider is an "openai" provider whose streams return events.
+type eventStreamProvider struct {
+	providers.MockProvider
+	events []providers.StreamEvent
+}
+
+func (p *eventStreamProvider) Name() string { return "openai" }
+
+func (p *eventStreamProvider) Stream(ctx context.Context, params providers.CallParams) (providers.Stream, error) {
+	return &eventStream{events: p.events}, nil
+}
+
+// TestTraceStreamChargesUsageSentAfterItsText checks that usage sent after
+// a stream's last token doesn't cut it off, even when it takes the stream
+// over its limit, since there's no text left to stop. The stream ends with
+// io.EOF and is charged for the usage, and OnExceeded isn't called, as for
+// a call that costs more than its estimate. The user's next call is
+// checked against the usage.
+func TestTraceStreamChargesUsageSentAfterItsText(t *testing.T) {
+	usage := providers.CallResult{InputTokens: 1000, OutputTokens: 500}
+	cost := otellix.CalculateCost("openai", "gpt-4o", usage)
+	last := providers.StreamEvent{InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
+	for _, tc := range []struct {
+		name   string
+		action otellix.FallbackAction
+		events []providers.StreamEvent
+	}{
+		// OpenAI sends a stream's usage in a last chunk.
+		{"in a last event", otellix.FallbackBlock, []providers.StreamEvent{{Token: "Hel"}, {Token: "lo"}, last}},
+		// Anthropic sends it in message_delta, then sends message_stop,
+		// which carries nothing.
+		{"before an empty event", otellix.FallbackBlock, []providers.StreamEvent{{Token: "Hel"}, {Token: "lo"}, last, {}}},
+		{"with FallbackNotify", otellix.FallbackNotify, []providers.StreamEvent{{Token: "Hel"}, {Token: "lo"}, last}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := &exceededCalls{}
+			store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
+			// The limit covers the stream's estimate, of one output token,
+			// and its two tokens, but not its usage.
+			budget := &otellix.BudgetConfig{
+				PerUserLimit:          cost / 2,
+				FallbackAction:        tc.action,
+				Store:                 store,
+				EstimatedOutputTokens: 1,
+				OnExceeded:            calls.record,
+			}
+			ctx := context.Background()
+
+			stream, err := otellix.TraceStream(ctx, &eventStreamProvider{events: tc.events}, providers.CallParams{Model: "gpt-4o"},
+				otellix.WithUserID("ender"), otellix.WithBudgetConfig(budget))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var text string
+			for {
+				evt, err := stream.Recv()
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatalf("the stream ended with %v after %q, want io.EOF", err, text)
+				}
+				text += evt.Token
+			}
+
+			if text != "Hello" {
+				t.Errorf("the stream gave %q, want Hello", text)
+			}
+			assertSpend(t, store, "user:ender", cost)
+			if len(calls.calls) != 0 {
+				t.Errorf("OnExceeded was called for usage sent after the stream's text: %+v", calls.calls)
+			}
+			if tc.action == otellix.FallbackBlock {
+				_, err := otellix.Trace(ctx, &providers.MockProvider{ProviderName: "openai"}, providers.CallParams{Model: "gpt-4o"},
+					otellix.WithUserID("ender"), otellix.WithBudgetConfig(budget))
+				if !errors.As(err, new(*otellix.BudgetExceededError)) {
+					t.Errorf("the user's next call ended with %v, want a BudgetExceededError", err)
+				}
+			}
+		})
+	}
+}
+
+// TestTraceStreamChecksUsageSentPartWayWithTheNextToken checks that usage
+// sent part way, on an event of its own, is checked with the stream's next
+// token. A stream whose input tokens, sent as it starts, as Anthropic sends
+// them, take it over a limit that blocks is cut off at its first token.
+func TestTraceStreamChecksUsageSentPartWayWithTheNextToken(t *testing.T) {
+	calls := &exceededCalls{}
+	ctx := context.WithValue(context.Background(), requestKey{}, "request-7")
+	usage := providers.CallResult{InputTokens: 1000, OutputTokens: 1}
+	cost := otellix.CalculateCost("openai", "gpt-4o", usage)
+	store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
+	// The limit covers the stream's estimate, of one output token, but not
+	// its input.
+	budget := &otellix.BudgetConfig{
+		PerUserLimit:          cost / 2,
+		FallbackAction:        otellix.FallbackBlock,
+		Store:                 store,
+		EstimatedOutputTokens: 1,
+		OnExceeded:            calls.record,
+	}
+	p := &eventStreamProvider{events: []providers.StreamEvent{
+		{InputTokens: usage.InputTokens}, {}, {Token: "Hello"}, {Token: " world"}, {OutputTokens: 2}, {},
+	}}
+
+	stream, err := otellix.TraceStream(ctx, p, providers.CallParams{Model: "gpt-4o"},
+		otellix.WithUserID("ada"), otellix.WithBudgetConfig(budget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+
+	// The events before the first token come through, and the token is cut
+	// off.
+	for i := range 2 {
+		if _, err := stream.Recv(); err != nil {
+			t.Fatalf("event %d of the stream ended it with %v, want its first token to", i+1, err)
+		}
+	}
+	if evt, err := stream.Recv(); !errors.As(err, new(*otellix.BudgetExceededError)) {
+		t.Fatalf("the stream's first token, %q, came with %v, want a BudgetExceededError", evt.Token, err)
+	}
+	if got := calls.only(t); got.Action != otellix.FallbackBlock {
+		t.Errorf("OnExceeded got %v, want FallbackBlock", got.Action)
+	}
+	// The stream is charged for its input, and for the token cut off.
+	assertSpend(t, store, "user:ada", cost)
+}
+
 // TestTraceStreamStoreCalls checks that a stream within its estimate makes
 // no store calls while it runs, and that a long stream makes few: each time
 // it runs past what it holds, it reserves as much again.
