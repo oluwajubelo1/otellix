@@ -8,6 +8,8 @@
 
 This guide covers installing the package, making calls, budgets, tracing, and testing.
 
+To see the package working before you install it, run the [demo app](https://github.com/oluwajubelo1/laravel-go-otellix-demo). It needs only Go: no database, and no API key, since a fake model answers until you set one. Each of its users may spend a cent a day, so a few questions show an answer charged to the user who asked, a long answer cut off when their budget runs out, and their next question refused with a 429.
+
 Related guides:
 
 - [Budget Guardrails](budget-guardrails.md): what limits and fallback actions do.
