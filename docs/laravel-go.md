@@ -299,7 +299,7 @@ With a rolling window, the job may come back to find the user still over their l
 
 ### Listening for calls over a limit
 
-Each time a call goes over a limit, the package dispatches an `otellixlaravel.BudgetExceeded` [event](https://github.com/laravel/go-framework/blob/0.x/docs/events.md), whatever the budget does about it: when `block` refuses the call, when `notify` lets it run, and when `downgrade` switches it to the fallback model. It's also dispatched when a stream goes over a limit part way, and for SDK calls through [Otellix's SDK middleware](#otellixs-sdk-middleware). Listen for it to alert your team, log the overrun, or tell the user their allowance has run out.
+Each time a call goes over a limit, the package dispatches an `otellixlaravel.BudgetExceeded` [event](https://github.com/laravel/go-framework/blob/0.x/docs/events.md), whatever the budget does about it: when `block` refuses the call, when `notify` lets it run, and when `downgrade` switches it to the fallback model. It's also dispatched when a stream goes over a limit part way, and for SDK calls through [Otellix's SDK middleware](#otellixs-sdk-middleware). From v0.5.2 of the package, a stream doesn't dispatch it for usage reported after its answer, as OpenAI reports it, even if that usage takes the user over their limit. The answer has already arrived, so the user's next call over the limit dispatches it instead. Listen for it to alert your team, log the overrun, or tell the user their allowance has run out.
 
 A listener of `BudgetExceeded` is like any other listener. For example, this one logs each call over a limit:
 
@@ -698,7 +698,7 @@ Check that you use v0.3.0 of the package or later. If you do, the error came fro
 A refusal is an expected outcome, which Laravel doesn't report. The jobs are in the failed jobs table. See [In queued jobs](#in-queued-jobs).
 
 **Your `BudgetExceeded` listeners don't run.**
-Check that you use v0.4.0 of the package or later. The package dispatches the event when a call goes over a limit before it runs, or part way through a stream. A call that fits its estimate but then costs more doesn't dispatch it, though the next call over the limit does. Events dispatched in a database transaction that rolls back are discarded, and calls that a listener of the event makes don't dispatch it again. See [Listening for calls over a limit](#listening-for-calls-over-a-limit).
+Check that you use v0.4.0 of the package or later. The package dispatches the event when a call goes over a limit before it runs, or part way through a stream. A call that fits its estimate but then costs more doesn't dispatch it, and from v0.5.2, neither does a stream whose usage after its answer takes it over a limit. In both cases, the next call over the limit does. Events dispatched in a database transaction that rolls back are discarded, and calls that a listener of the event makes don't dispatch it again. See [Listening for calls over a limit](#listening-for-calls-over-a-limit).
 
 **The error handler reports that "a call went over a budget, but its context doesn't carry the Laravel application".**
 A call over a limit was made with a context that doesn't carry your application, such as `context.Background()` in a goroutine, so the package couldn't dispatch `BudgetExceeded`. Pass the request, or the job's or command's context. See [Calls without the application](#calls-without-the-application).
