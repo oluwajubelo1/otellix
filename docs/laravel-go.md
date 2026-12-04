@@ -116,7 +116,7 @@ for {
 
 `TraceStream` returns a budget's refusal as a 429, as `Trace` does. A budget can also cut a stream off part way, when the answer runs past what the budget can still cover. `Recv` then returns the `*otellix.BudgetExceededError` on its own, so pass its error through `otellixlaravel.HTTPError`, as above, to answer 429 too. If you've already sent part of the answer to the browser, its status went with it, so end the stream with a message the user understands instead.
 
-With Otellix's OpenAI provider, as in these examples, OpenAI reports a stream's usage after the last of the answer, and from v0.5.1 of the package, which requires Otellix v1.11.1, the stream is charged for it. So a stream whose usage takes it over the limit is cut off there, once the whole answer has arrived: `Recv` returns the refusal rather than `io.EOF`. See [OpenAI streams](providers.md#openai-streams).
+With Otellix's OpenAI provider, as in these examples, OpenAI reports a stream's usage after the last of the answer, and from v0.5.1 of the package, which requires Otellix v1.11.1, the stream is charged for it. From Otellix v1.11.2, that usage doesn't cut the stream off, since there's nothing left to stop: the stream ends with `io.EOF`, and the user's next call is checked against it. With v1.11.1, a stream whose usage takes it over the limit is cut off there, once the whole answer has arrived, and `Recv` returns the refusal rather than `io.EOF`. See [OpenAI streams](providers.md#openai-streams).
 
 The functions take any context from your application, not only a request. In a queued job, command or event listener, pass the `ctx` it receives.
 

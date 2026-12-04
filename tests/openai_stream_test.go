@@ -34,12 +34,12 @@ func TestOpenAIStreamsAreChargedForTheirUsage(t *testing.T) {
 	assertSpend(t, store, "user:streamer", otellix.CalculateCost("openai", "gpt-4o", openAIUsage))
 }
 
-// TestOpenAIStreamOverBudgetStopsAtItsUsage checks what a budget that
+// TestOpenAIStreamOverBudgetIsChargedForItsUsage checks what a budget that
 // blocks calls does with an OpenAI stream whose usage takes it over the
-// limit. OpenAI sends the usage after the text, on a chunk of its own, so
-// the stream ends there, with a BudgetExceededError, and is charged for the
-// usage.
-func TestOpenAIStreamOverBudgetStopsAtItsUsage(t *testing.T) {
+// limit. OpenAI sends the usage after the text, on a chunk of its own, when
+// there's nothing left to stop, so the stream ends as usual, and is charged
+// for the usage. The user's next call is refused.
+func TestOpenAIStreamOverBudgetIsChargedForItsUsage(t *testing.T) {
 	cost := otellix.CalculateCost("openai", "gpt-4o", openAIUsage)
 	store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
 	// The limit covers the stream's estimate, of the prompt and one output
@@ -52,12 +52,16 @@ func TestOpenAIStreamOverBudgetStopsAtItsUsage(t *testing.T) {
 	}
 
 	text, err := streamFromOpenAI(t, budget)
-	var exceeded *otellix.BudgetExceededError
-	if !errors.As(err, &exceeded) || text != "Hello" {
-		t.Fatalf("the stream gave %q and ended with %v, want Hello and a BudgetExceededError", text, err)
+	if !errors.Is(err, io.EOF) || text != "Hello" {
+		t.Fatalf("the stream gave %q and ended with %v, want Hello and io.EOF", text, err)
 	}
-
 	assertSpend(t, store, "user:streamer", cost)
+
+	_, err = otellix.Trace(context.Background(), &providers.MockProvider{ProviderName: "openai"}, providers.CallParams{Model: "gpt-4o"},
+		otellix.WithUserID("streamer"), otellix.WithBudgetConfig(budget))
+	if !errors.As(err, new(*otellix.BudgetExceededError)) {
+		t.Errorf("the user's next call ended with %v, want a BudgetExceededError", err)
+	}
 }
 
 // openAIUsage is the usage of the streams from streamFromOpenAI's fake API:

@@ -213,7 +213,7 @@ It's called at most once per call, so a stream that was over a limit before it s
 
 - for calls within their limits;
 - for calls refused for another reason, such as an `UnattributedCallError` or an `UnverifiedIdentityError`;
-- for a call whose estimate fits, but that then costs more than the estimate. That call has already run by the time Otellix knows its cost. The next call over the limit calls `OnExceeded`.
+- for a call whose estimate fits, but that then costs more than the estimate. That call has already run by the time Otellix knows its cost. So has a stream whose usage, sent after the last of its text, takes it over a limit. The next call over the limit calls `OnExceeded`.
 
 ### Keep it quick
 

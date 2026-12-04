@@ -2,6 +2,12 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [Unreleased]
+
+### Fixed
+
+- **A budget could cut a stream off after the last of its text.** Some providers send a stream's usage once its text is complete, on an event with no token: OpenAI in a last chunk, Anthropic in `message_delta`, and Ollama in its final line. Otellix checked the budget against that event, so with `FallbackBlock`, a stream whose usage took it over a limit ended with a `BudgetExceededError` rather than `io.EOF`, once its whole answer had arrived. An application that collects the answer before responding answered with the error, for an answer it had been charged for. Through the SDK middleware, the SDK's stream ended with the error, without the usage. Otellix now checks the budget when an event brings a token, which is what a cutoff stops. Usage that comes after the last token is charged when the stream ends, and the user's next call is checked against it, as for a call that costs more than its estimate. For the same reason, that usage doesn't call `OnExceeded`, whatever the `FallbackAction`: the next call over the limit does. Usage sent part way, on an event of its own, such as Anthropic's input tokens, is checked with the next token. See [Token Tracking](docs/streaming.md#token-tracking).
+
 ## [integrations/laravelgo v0.5.1] - 2026-12-03
 
 This release is of the Laravel Go package alone. Otellix itself stays at v1.11.1.
@@ -148,6 +154,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...HEAD
 [integrations/laravelgo v0.5.1]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.0...integrations/laravelgo/v0.5.1
 [1.11.1]: https://github.com/oluwajubelo1/otellix/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/oluwajubelo1/otellix/compare/v1.10.0...v1.11.0

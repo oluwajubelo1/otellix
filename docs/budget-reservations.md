@@ -118,7 +118,7 @@ The cost: while a call runs, it holds its worst case. A user with $0.95 of a $1.
 3. If that doesn't fit, it tries to reserve just the cost so far.
 4. If even that doesn't fit, the budget has run out: `Recv()` returns a `BudgetExceededError` and the stream is closed (with `FallbackBlock`).
 
-Every cost a stream incurs is held before it goes on, so streams running at the same time can't together overshoot a limit. Each can go over by at most the one event that crossed it.
+Every cost a stream incurs while its text arrives is held before it goes on, so streams running at the same time can't together overshoot a limit. Each can go over by at most the one token that crossed it, and by any usage its provider reports once the text is complete, as OpenAI and Anthropic do. That usage is charged when the stream ends, as a call's cost beyond its estimate is, since there's no text left to stop.
 
 > **Fixed in v1.8.0:** a stream used to hold only its estimate, and what it spent beyond that was invisible to other calls until it finished. In a test, 5 streams running at once against a $0.05 limit spent $0.25.
 

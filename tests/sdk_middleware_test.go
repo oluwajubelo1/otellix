@@ -255,6 +255,47 @@ func TestOpenAIMiddlewareStreamCutoff(t *testing.T) {
 	}
 }
 
+// TestOpenAIMiddlewareStreamUsageOverBudget checks that a stream's usage
+// chunk, which comes after its text, doesn't cut the stream off when it
+// takes the stream over its limit: the SDK reads the whole stream, usage
+// included, and the usage is charged.
+func TestOpenAIMiddlewareStreamUsageOverBudget(t *testing.T) {
+	srv, _ := fakeAPI(t, http.StatusOK, "text/event-stream", sse(
+		`data: {"id":"c1","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"Hel"}}]}`,
+		`data: {"id":"c1","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"lo"}}]}`,
+		`data: {"id":"c1","object":"chat.completion.chunk","model":"gpt-4o","choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200}}`,
+		`data: [DONE]`,
+	))
+	cost := otellix.CalculateCost("openai", "gpt-4o", providers.CallResult{InputTokens: 1000, OutputTokens: 200})
+	// The limit covers the stream's estimate and its text, but not its usage.
+	budget, store := newBudget()
+	budget.PerUserLimit = cost / 2
+	budget.EstimatedOutputTokens = 1
+	client := openAIClient(srv, otellix.WithBudgetConfig(budget))
+
+	stream := client.Chat.Completions.NewStreaming(otellix.ContextWithUser(context.Background(), "streamer"), chatParams)
+	var text strings.Builder
+	var usage openai.CompletionUsage
+	for stream.Next() {
+		c := stream.Current()
+		if len(c.Choices) > 0 {
+			text.WriteString(c.Choices[0].Delta.Content)
+		}
+		if c.Usage.PromptTokens > 0 {
+			usage = c.Usage
+		}
+	}
+	if err := stream.Err(); err != nil {
+		t.Fatalf("the stream ended with %v, want no error", err)
+	}
+	_ = stream.Close()
+
+	if text.String() != "Hello" || usage.PromptTokens != 1000 {
+		t.Errorf("the SDK read %q and usage %+v, want Hello and the usage chunk", text.String(), usage)
+	}
+	assertSpend(t, store, "user:streamer", cost)
+}
+
 func TestOpenAIMiddlewareResponsesStream(t *testing.T) {
 	srv, _ := fakeAPI(t, http.StatusOK, "text/event-stream", sse(
 		"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}",

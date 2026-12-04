@@ -151,6 +151,8 @@ The middleware reads the request body to estimate the call before it's sent:
 
 Streamed calls are traced as the SDK reads them. Each event passes through Otellix before the SDK sees it, so a stream that runs over budget is **cut off mid-stream**: the SDK stream stops, and `stream.Err()` returns the `BudgetExceededError`.
 
+Usage that comes after the text, such as the Chat Completions usage chunk or Anthropic's `message_delta`, is charged when the stream ends rather than checked, since there's no text left to stop. The SDK reads it, and the stream ends without an error, even if the usage takes the call over a limit. The next call is checked against it.
+
 ```go
 stream := client.Chat.Completions.NewStreaming(ctx, params)
 for stream.Next() {
