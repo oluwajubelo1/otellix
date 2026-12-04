@@ -51,7 +51,7 @@ Without `option.WithAPIKey`, the provider reads the key from the `OPENAI_API_KEY
 
 OpenAI reports a stream's token usage only when the request asks for it, with `stream_options.include_usage`. The provider asks, so OpenAI sends the usage in a last chunk, after the text, and Otellix charges the stream for it, cached tokens included.
 
-Until that chunk arrives, Otellix estimates the stream's cost from its text, one output token for each token streamed, and checks the budget against that, as [Token Tracking](streaming.md#token-tracking) describes. So with `FallbackBlock`, a stream whose usage takes it over a limit is stopped on that last chunk, after its text: `Recv` returns a `BudgetExceededError` instead of `io.EOF`, and the stream is charged for its usage.
+Until that chunk arrives, Otellix estimates the stream's cost from its text, one output token for each token streamed, and checks the budget against that as the tokens arrive, as [Token Tracking](streaming.md#token-tracking) describes. The usage comes once the text is complete, when there's nothing left to stop, so Otellix doesn't check the budget against it. The stream ends with `io.EOF`, and is charged for its usage, even if that takes it over a limit. The user's next call is checked against it.
 
 If an OpenAI-compatible server rejects `stream_options`, take it out of the provider's requests:
 
@@ -65,6 +65,8 @@ provider := openai.New(
 Unless the server sends usage without being asked, its streams are then charged for an estimate: no input tokens, and one output token for each token streamed.
 
 > **Fixed in v1.11.1:** the provider didn't ask for a stream's usage, so OpenAI sent none, and every stream was charged for that estimate, however long its prompt.
+
+> **Fixed in v1.11.2:** with `FallbackBlock`, a stream whose usage took it over a limit was cut off on that last chunk, after its text, and `Recv` returned a `BudgetExceededError` rather than `io.EOF`.
 
 ### Anthropic
 ```go
@@ -123,6 +125,6 @@ A `Stream`'s `Recv` returns one event at a time, and `io.EOF` once the stream ha
 
 - `InputTokens`, `OutputTokens`, `CacheReadTokens` and `CacheWriteTokens` are running totals for the whole stream, not amounts for one event. Send the latest totals whenever the provider gives them. As in `CallResult`, `InputTokens` doesn't include the cache tokens.
 - Until an event reports `OutputTokens`, Otellix counts each `Token` as one output token, as an estimate.
-- Send the final usage either on an event of its own before `io.EOF`, as Otellix's own providers do, or on the event you return with `io.EOF`. Otellix counts both. It checks the budget against events before the end, so usage sent on an event of its own can still cut the stream off, and usage sent with `io.EOF` is only charged.
+- Send the final usage either on an event of its own before `io.EOF`, as Otellix's own providers do, or on the event you return with `io.EOF`. Otellix counts both. It checks the budget when an event brings a `Token`, which is what a cutoff stops. So usage sent part way, on an event with no token, is checked with the next token, and usage sent after the last token, or with `io.EOF`, is only charged.
 
 See [Token Tracking](streaming.md#token-tracking).
