@@ -2,6 +2,8 @@ package laravelgo_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -47,6 +49,64 @@ func TestStreamsAndSDKCallsAreChargedToTheSignedInUser(t *testing.T) {
 	a.as(3).Get("/user/stream").AssertOK().AssertSee("called")
 	a.as(3).Get("/user/call").AssertOK().AssertSee(`over budget for user "3"`)
 }
+
+func TestStreamsAreNotCutOffForUsageAfterTheirAnswer(t *testing.T) {
+	a := newApp(t, laravel.Options{}, nil, laraveltest.Env(map[string]string{"OTELLIX_USER_LIMIT": limit}))
+	llm := &usageAfterAnswer{MockProvider: providers.MockProvider{ProviderName: "openai"}, usage: expensive}
+
+	stream, err := otellixlaravel.TraceStream(auth.WithUser(a.Context(), &user{ID: 1}), llm, providers.CallParams{Model: "gpt-4o"})
+	if err != nil {
+		t.Fatalf("the stream didn't start: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+	var answer string
+	for {
+		evt, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the stream ended with %v after %q, want io.EOF, since its usage came after the whole answer", err, answer)
+		}
+		answer += evt.Token
+	}
+
+	if answer != "Hello" {
+		t.Errorf("the stream gave %q, want Hello", answer)
+	}
+	// The usage took user 1 over their limit, which their next call shows.
+	a.as(1).Get("/user/call").AssertOK().AssertSee(`over budget for user "1"`)
+}
+
+// usageAfterAnswer is a provider whose streams answer "Hello", then send
+// usage on an event of its own, as OpenAI's streams do.
+type usageAfterAnswer struct {
+	providers.MockProvider
+	usage providers.CallResult
+}
+
+func (p *usageAfterAnswer) Stream(ctx context.Context, params providers.CallParams) (providers.Stream, error) {
+	return &eventStream{events: []providers.StreamEvent{
+		{Token: "Hel"}, {Token: "lo"},
+		{InputTokens: p.usage.InputTokens, OutputTokens: p.usage.OutputTokens},
+	}}, nil
+}
+
+// eventStream returns its events in turn, then io.EOF.
+type eventStream struct {
+	events []providers.StreamEvent
+	sent   int
+}
+
+func (s *eventStream) Recv() (providers.StreamEvent, error) {
+	if s.sent == len(s.events) {
+		return providers.StreamEvent{}, io.EOF
+	}
+	s.sent++
+	return s.events[s.sent-1], nil
+}
+
+func (s *eventStream) Close() error { return nil }
 
 func TestCallsWithNoUserAreRefusedWhileOnlyUsersAreLimited(t *testing.T) {
 	a := newApp(t, laravel.Options{}, nil, laraveltest.Env(map[string]string{"OTELLIX_USER_LIMIT": limit}))
