@@ -2,6 +2,14 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [integrations/laravelgo v0.5.2] - 2026-12-04
+
+This release is of the Laravel Go package alone. Otellix itself stays at v1.11.2.
+
+### Fixed
+
+- **A budget could refuse a stream after its whole answer had arrived.** The package required Otellix v1.11.1, which checked the budget against the usage that OpenAI, Anthropic and Ollama send after a stream's answer. So a stream whose usage took the user over their limit ended with a refusal rather than `io.EOF`, and a handler that collects the answer before responding, as the Laravel Go guide's does, answered 429, for an answer the user had been charged for. The package now requires Otellix v1.11.2, which charges that usage when the stream ends, without cutting the stream off, and checks the user's next call against it. See [Making LLM calls](docs/laravel-go.md#making-llm-calls).
+
 ## [1.11.2] - 2026-12-04
 
 ### Fixed
@@ -154,6 +162,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[integrations/laravelgo v0.5.2]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.1...integrations/laravelgo/v0.5.2
 [1.11.2]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...v1.11.2
 [integrations/laravelgo v0.5.1]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.0...integrations/laravelgo/v0.5.1
 [1.11.1]: https://github.com/oluwajubelo1/otellix/compare/v1.11.0...v1.11.1
