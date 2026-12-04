@@ -116,7 +116,7 @@ for {
 
 `TraceStream` returns a budget's refusal as a 429, as `Trace` does. A budget can also cut a stream off part way, when the answer runs past what the budget can still cover. `Recv` then returns the `*otellix.BudgetExceededError` on its own, so pass its error through `otellixlaravel.HTTPError`, as above, to answer 429 too. If you've already sent part of the answer to the browser, its status went with it, so end the stream with a message the user understands instead.
 
-With Otellix's OpenAI provider, as in these examples, OpenAI reports a stream's usage after the last of the answer, and from v0.5.1 of the package, which requires Otellix v1.11.1, the stream is charged for it. From Otellix v1.11.2, that usage doesn't cut the stream off, since there's nothing left to stop: the stream ends with `io.EOF`, and the user's next call is checked against it. With v1.11.1, a stream whose usage takes it over the limit is cut off there, once the whole answer has arrived, and `Recv` returns the refusal rather than `io.EOF`. See [OpenAI streams](providers.md#openai-streams).
+With Otellix's OpenAI provider, as in these examples, OpenAI reports a stream's usage after the last of the answer, and from v0.5.1 of the package, the stream is charged for it. From v0.5.2, that usage doesn't cut the stream off, even if it takes the user over their limit, since there's nothing left to stop: the stream ends with `io.EOF`, and the user's next call is checked against it. See [OpenAI streams](providers.md#openai-streams).
 
 The functions take any context from your application, not only a request. In a queued job, command or event listener, pass the `ctx` it receives.
 
@@ -711,6 +711,9 @@ With several servers and the default memory store, each server counts separately
 
 **Streams cost almost nothing, so users stream past their limit.**
 Check that you use v0.5.1 of the package or later, which requires Otellix v1.11.1. Before it, streams through Otellix's OpenAI provider were charged for an estimate: no input tokens, and one output token for each token streamed. In tests, a stream from `providers.MockProvider` cost what its five tokens did, whatever its `Result`. See [Making LLM calls](#making-llm-calls).
+
+**A stream ends with a refusal, or answers 429, after its whole answer has arrived.**
+Check that you use v0.5.2 of the package or later, which requires Otellix v1.11.2. With v0.5.1, the usage that a provider such as OpenAI sends after the answer could take the stream over the limit, and cut it off there. See [Making LLM calls](#making-llm-calls).
 
 **The error handler reports that "the Redis budget store needs the context of a Laravel request, job or command".**
 A call was made with a context that doesn't carry your application, such as `context.Background()` in a goroutine, so the package couldn't find Redis and the call ran without its limits. Pass the request, or the job's or command's context. See [Pass the request's context](#pass-the-requests-context).
