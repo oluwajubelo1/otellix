@@ -2,7 +2,7 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
-## [Unreleased]
+## [1.11.2] - 2026-12-04
 
 ### Fixed
 
@@ -154,7 +154,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
-[Unreleased]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...HEAD
+[1.11.2]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...v1.11.2
 [integrations/laravelgo v0.5.1]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.0...integrations/laravelgo/v0.5.1
 [1.11.1]: https://github.com/oluwajubelo1/otellix/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/oluwajubelo1/otellix/compare/v1.10.0...v1.11.0
