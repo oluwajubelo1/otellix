@@ -68,7 +68,7 @@ Install it with the [skills CLI](https://github.com/vercel-labs/skills), which n
 npx skills add oluwajubelo1/otellix
 ```
 
-The CLI asks which coding agents you use. It keeps the skill in `.agents/skills/otellix-laravel-go/`, beside the skills your Laravel Go application came with, and links it into each agent's own folder, such as `.claude/skills/` for Claude Code. Commit what it adds, so everyone who works on the application, and their agents, has the skill. To get a newer version of the skill later, run `npx skills update`.
+The CLI asks which coding agents you use. It keeps the skill in `.agents/skills/otellix-laravel-go/`, beside the skills your Laravel Go application came with. Codex, Cursor and many other agents read skills from that folder, so the CLI doesn't put the skill anywhere else for them. For the other agents you pick, it also links the skill into the agent's own folder, such as `.claude/skills/otellix-laravel-go` for Claude Code. Commit what it adds, so everyone who works on the application, and their agents, has the skill. To get a newer version of the skill later, run `npx skills update`.
 
 Then ask your agent for what you need, such as "give each signed-in user 50 cents a day for AI answers, and answer 429 once it's spent". The skill is one Markdown file, [skills/otellix-laravel-go/SKILL.md](../skills/otellix-laravel-go/SKILL.md), so you can read what it tells your agent before you install it.
 
