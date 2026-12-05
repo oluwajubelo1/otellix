@@ -58,6 +58,20 @@ The package's Go name is `laravelgo`. This guide imports it as `otellixlaravel`,
 
 With no settings, the package charges calls to the signed-in user and traces them, but doesn't limit them. [Budgets](#budgets) explains how to add limits.
 
+### With a coding agent
+
+If you build with a coding agent, such as Claude Code, Cursor or Codex, give it Otellix's [agent skill](https://agentskills.io) too. The skill teaches the agent to set the package up as this guide does: charging calls to users and teams, budgets, streams, Redis, `BudgetExceeded`, `otellix:spend` and tests, and the mistakes that stop budgets from working. It also sends the agent to the copy of this guide that matches the version you've installed, so the agent doesn't guess at Otellix's API.
+
+Install it with the [skills CLI](https://github.com/vercel-labs/skills), which needs Node.js 22.20 or later. From your application's directory, run:
+
+```shell
+npx skills add oluwajubelo1/otellix
+```
+
+The CLI asks which coding agents you use. It keeps the skill in `.agents/skills/otellix-laravel-go/`, beside the skills your Laravel Go application came with, and links it into each agent's own folder, such as `.claude/skills/` for Claude Code. Commit what it adds, so everyone who works on the application, and their agents, has the skill. To get a newer version of the skill later, run `npx skills update`.
+
+Then ask your agent for what you need, such as "give each signed-in user 50 cents a day for AI answers, and answer 429 once it's spent". The skill is one Markdown file, [skills/otellix-laravel-go/SKILL.md](../skills/otellix-laravel-go/SKILL.md), so you can read what it tells your agent before you install it.
+
 ## Making LLM calls
 
 Call `otellixlaravel.Trace` where you'd call `otellix.Trace`, and pass it the request:
