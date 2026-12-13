@@ -290,4 +290,4 @@ You're in GenAI mode. Use `WithSpanName` to name spans yourself, or the default 
 Providers' streams don't tell Otellix which model answered, so it isn't recorded.
 
 **Do the Laravel Go and Fiber packages record the new names?**
-They will once they require the Otellix version that adds this setting. Until then they record the original names.
+Yes, once your app uses Otellix v1.12.0 or later. From v0.6.0, the Laravel Go package requires it, so updating the package brings it in, and you can set `OTELLIX_SEMCONV` in your `.env`: see [The OpenTelemetry GenAI names](laravel-go.md#the-opentelemetry-genai-names). The Fiber middleware requires an earlier version, so with it, run `go get github.com/oluwajubelo1/otellix@v1.12.0` in your app.
