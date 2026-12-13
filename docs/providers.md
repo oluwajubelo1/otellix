@@ -95,6 +95,8 @@ Gemini counts a call's tokens differently from the way Otellix prices them, so t
 
 Each token is counted once, so a call's input, cache-read and output tokens add up to Gemini's total.
 
+Before v1.12.0, the provider charged cached tokens twice and left out thinking and tool-result tokens, so calls that used cached content cost more than they should have, and calls to thinking models less.
+
 ### Ollama (Local LLM)
 ```go
 import "github.com/oluwajubelo1/otellix/providers/ollama"
