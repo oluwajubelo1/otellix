@@ -21,6 +21,8 @@ var (
 	genaiOutputTokens     metric.Int64Counter
 	genaiCacheReadTokens  metric.Int64Counter
 	genaiCacheWriteTokens metric.Int64Counter
+	genaiCallInputTokens  metric.Int64Histogram
+	genaiCallOutputTokens metric.Int64Histogram
 	genaiCost             metric.Float64Counter
 	genaiUnpriced         metric.Int64Counter
 )
@@ -47,6 +49,16 @@ func initGenAIMetrics(meter metric.Meter) {
 	genaiCacheWriteTokens, _ = meter.Int64Counter(semconv.MetricUsageCacheWriteTokens,
 		metric.WithDescription("The number of input tokens written to a provider-managed cache."),
 		metric.WithUnit("{token}"),
+	)
+	genaiCallInputTokens, _ = meter.Int64Histogram(semconv.MetricOperationInputTokens,
+		metric.WithDescription("The number of input (prompt) tokens used per inference operation, including cached tokens."),
+		metric.WithUnit("{token}"),
+		metric.WithExplicitBucketBoundaries(semconv.TokenBuckets...),
+	)
+	genaiCallOutputTokens, _ = meter.Int64Histogram(semconv.MetricOperationOutputTokens,
+		metric.WithDescription("The number of output (completion) tokens used per inference operation, including reasoning tokens."),
+		metric.WithUnit("{token}"),
+		metric.WithExplicitBucketBoundaries(semconv.TokenBuckets...),
 	)
 	genaiCost, _ = meter.Float64Counter(semconv.MetricCostUSD,
 		metric.WithDescription("Cost of LLM calls in US dollars, from Otellix's pricing table."),
@@ -105,16 +117,23 @@ func recordGenAIMetrics(ctx context.Context, cfg *Config, usage providers.CallRe
 		return
 	}
 	attrs := genaiMetricAttributes(cfg, responseModel)
+	// The conventions count cached tokens as input tokens, which Otellix
+	// counts apart.
+	input := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens
 
-	durationAttrs := attrs
+	// The duration and the per-call token histograms are recorded for every
+	// call, failed ones included, with the error's type. A call with no
+	// usage records 0 tokens.
+	callAttrs := attrs
 	if err != nil {
-		durationAttrs = append(durationAttrs[:len(durationAttrs):len(durationAttrs)],
+		callAttrs = append(callAttrs[:len(callAttrs):len(callAttrs)],
 			attribute.String(semconv.ErrorType, errorType(err)))
 	}
-	genaiDuration.Record(ctx, elapsed.Seconds(), metric.WithAttributes(durationAttrs...))
+	genaiDuration.Record(ctx, elapsed.Seconds(), metric.WithAttributes(callAttrs...))
+	genaiCallInputTokens.Record(ctx, input, metric.WithAttributes(callAttrs...))
+	genaiCallOutputTokens.Record(ctx, usage.OutputTokens, metric.WithAttributes(callAttrs...))
 
-	// The conventions record only token counts above 0, and count cached
-	// tokens as input tokens, which Otellix counts apart.
+	// The token counters record only counts above 0, by modality.
 	modality := cfg.tokenModality
 	if modality == "" {
 		modality = semconv.ModalityUnknown
@@ -126,7 +145,7 @@ func recordGenAIMetrics(ctx context.Context, cfg *Config, usage providers.CallRe
 			counter.Add(ctx, tokens, tokenAttrs)
 		}
 	}
-	addTokens(genaiInputTokens, usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens)
+	addTokens(genaiInputTokens, input)
 	addTokens(genaiOutputTokens, usage.OutputTokens)
 	addTokens(genaiCacheReadTokens, usage.CacheReadTokens)
 	addTokens(genaiCacheWriteTokens, usage.CacheWriteTokens)

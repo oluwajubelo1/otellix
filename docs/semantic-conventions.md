@@ -136,6 +136,8 @@ Otellix's metrics count calls, tokens, cost and time, for dashboards and alerts.
 | `otellix.llm.tokens.cache_write` | `gen_ai.client.inference.usage.cache_write.input_tokens` | |
 | `otellix.llm.latency.ms`, in milliseconds | `gen_ai.client.inference.duration`, in **seconds** | Uses the conventions' buckets, from 0.01 to 81.92 seconds. Includes failed calls, labelled with `error.type`. |
 | `otellix.llm.errors.total` | *(none)* | Count failed calls from `gen_ai.client.inference.duration`, by its `error.type` label. |
+| *(none)* | `gen_ai.client.inference.operation.input_tokens` | New. A histogram of each call's input tokens, cached tokens included. See [Tokens per call](#tokens-per-call). |
+| *(none)* | `gen_ai.client.inference.operation.output_tokens` | New. A histogram of each call's output tokens. |
 | `otellix.llm.cost.usd` | `otellix.client.inference.cost.usd` | The conventions don't cover cost yet: see [Cost](#cost). |
 | `otellix.llm.calls.unpriced` | `otellix.client.inference.unpriced` | See [Unpriced Models](unpriced-models.md). |
 
@@ -149,8 +151,8 @@ The `otellix.client.inference.*` metrics are Otellix's own, but they have the co
 | `model` | `gen_ai.request.model` | |
 | | `gen_ai.operation.name` | New. `chat`, or `generate_content` for Gemini. |
 | | `gen_ai.response.model` | New. The model the provider says answered. Not on streams. |
-| `error_type` | `error.type` | On `gen_ai.client.inference.duration`, for failed calls: `rate_limit`, `timeout`, or `_OTHER` for any other error. The original label said `unknown` instead of `_OTHER`. |
-| | `gen_ai.token.modality` | New, on the token metrics: see [Token modality](#token-modality). |
+| `error_type` | `error.type` | On `gen_ai.client.inference.duration` and the [per-call token histograms](#tokens-per-call), for failed calls: `rate_limit`, `timeout`, or `_OTHER` for any other error. The original label said `unknown` instead of `_OTHER`. |
+| | `gen_ai.token.modality` | New, on the token counters, but not the per-call histograms: see [Token modality](#token-modality). |
 | `user_attributed` | `otellix.user.attributed` | Whether the call had a user ID. |
 | `feature_id` | `otellix.feature.id` | Can be turned off, as before: see [Metric Labels & Cardinality](metric-labels.md). |
 | `user_id` | `otellix.user.id` | Can be turned off. |
@@ -161,15 +163,56 @@ In Prometheus, the dots in names become underscores, and counters get a `_total`
 ```promql
 sum by (gen_ai_request_model) (rate(gen_ai_client_inference_usage_input_tokens_total[5m]))
 histogram_quantile(0.95, sum by (le) (rate(gen_ai_client_inference_duration_seconds_bucket[5m])))
+histogram_quantile(0.95, sum by (le) (rate(gen_ai_client_inference_operation_input_tokens_bucket[5m])))
 sum by (otellix_feature_id) (rate(otellix_client_inference_cost_usd_total[5m]))
 ```
 
 ### How the new metrics differ
 
-- **Token counts of 0 aren't recorded,** as the conventions ask. So there's no cache-read series for a model until one of its calls reads the cache.
+- **Token counts of 0 aren't recorded on the counters,** as the conventions ask. So there's no cache-read series for a model until one of its calls reads the cache. The per-call histograms are the exception: they record every call, with 0 for a call that reported no tokens.
 - **Empty labels are left out.** A call with no feature has no `otellix.feature.id` label, where the original metrics recorded `feature_id=""`.
 - **Failed calls are counted.** A failed call is recorded on `gen_ai.client.inference.duration` with its `error.type`, including a stream that fails to start, which the original metrics didn't count. Any tokens a failed call reported, such as those of a stream that failed partway, are counted too.
-- **Two sets of metrics means more series.** In the default mode, Otellix sends about twice as many metric series as before. If your metrics backend bills by series, switch to GenAI mode once you've moved your dashboards.
+- **Two sets of metrics means more series.** In the default mode, Otellix sends about twice as many metric series as before. If your metrics backend bills by series, switch to GenAI mode once you've moved your dashboards. The per-call token histograms add more: see [What they cost](#what-they-cost).
+
+### Tokens per call
+
+The token counters tell you how many tokens your app uses in total. They can't tell you how big a single call is. Two histograms can:
+
+- `gen_ai.client.inference.operation.input_tokens` records each call's input tokens, cached tokens included, as on the input counter.
+- `gen_ai.client.inference.operation.output_tokens` records each call's output tokens.
+
+A histogram sorts each call into a bucket by its size, so you can ask questions like "how big is the prompt of a typical call, and of the biggest 5%?". That's how you spot a prompt that grows with every message of a conversation, or a feature that sends far more than the rest. For example, the 95th percentile of input tokens per call, for each model:
+
+```promql
+histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_client_inference_operation_input_tokens_bucket[5m])))
+```
+
+Things to know:
+
+- **Every call is recorded, failed ones included.** A failed call is labelled with its `error.type`, like the duration, and records the tokens it reported, or 0 if it reported none. So the histograms count as many calls as `gen_ai.client.inference.duration` does.
+- **Don't add them up for totals or cost.** Use the token counters and `otellix.client.inference.cost.usd` for those. The histograms are for percentiles and outliers.
+- **There's no `gen_ai.token.modality` label**, as the conventions ask. Percentiles worked out per modality don't add up to the percentile of the whole call.
+- **The buckets are the conventions':** 1, 4, 16, 64 and so on, each four times the last, up to 67,108,864 tokens. A percentile is estimated from the bucket it falls in, so a 95th percentile of 3,000 tokens could be shown as anything between 1,024 and 4,096. The estimate is good for spotting change, not for exact counts.
+
+#### What they cost
+
+Each histogram sends 17 series in Prometheus for each set of labels: one per bucket, plus `_sum` and `_count`. With both, that's 34 series for each combination of provider, model, feature and the other labels. To turn them off, drop them with an OpenTelemetry View when you create your meter provider:
+
+```go
+import sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+
+// Drop the per-call token histograms, and keep every other metric.
+dropPerCallTokens := sdkmetric.NewView(
+    sdkmetric.Instrument{Name: "gen_ai.client.inference.operation.*"},
+    sdkmetric.Stream{Aggregation: sdkmetric.AggregationDrop{}},
+)
+provider := sdkmetric.NewMeterProvider(
+    sdkmetric.WithReader(reader),
+    sdkmetric.WithView(dropPerCallTokens),
+)
+```
+
+Turning off the labels you don't need cuts their series too: see [Metric Labels & Cardinality](metric-labels.md).
 
 ### Token modality
 
@@ -186,7 +229,7 @@ func (p *MyProvider) TokenModality() string { return "text" }
 
 ### A Grafana dashboard
 
-The [Docker demo stack](../examples/docker-compose) has two Grafana dashboards. "Otellix LLM Observability" is built on the original metrics. "Otellix LLM Observability (GenAI conventions)", in [`otellix-genai.json`](../examples/docker-compose/dashboards/otellix-genai.json), shows the same panels built on the new metrics, plus the cached share of input tokens and calls to unpriced models. Import it into your own Grafana to start from the new names.
+The [Docker demo stack](../examples/docker-compose) has two Grafana dashboards. "Otellix LLM Observability" is built on the original metrics. "Otellix LLM Observability (GenAI conventions)", in [`otellix-genai.json`](../examples/docker-compose/dashboards/otellix-genai.json), shows the same panels built on the new metrics, plus the cached share of input tokens, calls to unpriced models, and the 95th percentile of tokens per call for each model. Import it into your own Grafana to start from the new names.
 
 ## Input tokens include cached tokens
 
@@ -274,8 +317,11 @@ The conventions are still marked as in development, so OpenTelemetry may rename 
 **My spans have both `llm.provider` and `gen_ai.provider.name`, and every metric has a twin. Is that a bug?**
 No, that's the default mode. Choose `SemConvGenAI` or `SemConvLegacy` to record one set.
 
+**How do I find the calls with the biggest prompts?**
+The [per-call token histograms](#tokens-per-call) show how big calls are, as percentiles for each model, feature or user. To find the calls themselves, search your traces for spans with a large `gen_ai.usage.input_tokens`.
+
 **There's no cache-read token series for my model.**
-The conventions' token metrics don't record counts of 0, so the series appears once a call reads the cache.
+The conventions' token counters don't record counts of 0, so the series appears once a call reads the cache.
 
 **Why is `gen_ai.token.modality` `unknown`?**
 The tokens came through the SDK middleware or a provider of your own. See [Token modality](#token-modality).
