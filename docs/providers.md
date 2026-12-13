@@ -85,6 +85,16 @@ import "github.com/oluwajubelo1/otellix/providers/gemini"
 provider, err := gemini.New(ctx, "your-api-key")
 ```
 
+#### Gemini token counts
+
+Gemini counts a call's tokens differently from the way Otellix prices them, so the provider converts its counts:
+
+- Gemini's prompt count includes any cached content. Otellix charges cached tokens at the model's cache-read price, so the provider takes them out of the input tokens and reports them as cache reads.
+- Gemini counts the model's thinking apart from its answer, and bills it as output. The provider adds the thinking tokens to the output tokens, so calls to thinking models, such as Gemini 2.5 Pro, are charged for them.
+- Gemini counts the results of tool executions apart from the prompt, and bills them as input. The provider adds them to the input tokens.
+
+Each token is counted once, so a call's input, cache-read and output tokens add up to Gemini's total.
+
 ### Ollama (Local LLM)
 ```go
 import "github.com/oluwajubelo1/otellix/providers/ollama"
