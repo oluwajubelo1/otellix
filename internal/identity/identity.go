@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oluwajubelo1/otellix"
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 )
 
 // TracerName is the instrumentation name for request spans started by the middleware.
@@ -98,10 +99,11 @@ func Apply(ctx context.Context, span trace.Span, userID, projectID string) conte
 // record sets the identity on span and in ctx, as verified or not.
 func record(ctx context.Context, span trace.Span, userID, projectID string, userVerified, projectVerified bool) context.Context {
 	if userID != "" {
-		span.SetAttributes(
-			attribute.String("llm.user_id", userID),
-			attribute.Bool("llm.user_verified", userVerified),
-		)
+		span.SetAttributes(semconv.String("llm.user_id", semconv.UserIDOtellix, userID)...)
+		span.SetAttributes(semconv.Bool("llm.user_verified", semconv.UserVerified, userVerified)...)
+		if semconv.Current().EmitsGenAI() {
+			span.SetAttributes(attribute.String(semconv.UserID, userID))
+		}
 		if userVerified {
 			ctx = otellix.ContextWithUser(ctx, userID)
 		} else {
@@ -109,17 +111,15 @@ func record(ctx context.Context, span trace.Span, userID, projectID string, user
 		}
 	}
 	if projectID != "" {
-		span.SetAttributes(
-			attribute.String("llm.project_id", projectID),
-			attribute.Bool("llm.project_verified", projectVerified),
-		)
+		span.SetAttributes(semconv.String("llm.project_id", semconv.ProjectID, projectID)...)
+		span.SetAttributes(semconv.Bool("llm.project_verified", semconv.ProjectVerified, projectVerified)...)
 		if projectVerified {
 			ctx = otellix.ContextWithProject(ctx, projectID)
 		} else {
 			ctx = otellix.ContextWithUnverifiedProject(ctx, projectID)
 		}
 	}
-	span.SetAttributes(attribute.Bool("llm.user_attributed", userID != ""))
+	span.SetAttributes(semconv.Bool("llm.user_attributed", semconv.UserAttributed, userID != "")...)
 	return ctx
 }
 

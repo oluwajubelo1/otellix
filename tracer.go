@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 	"github.com/oluwajubelo1/otellix/internal/tracing"
 	"github.com/oluwajubelo1/otellix/providers"
 
@@ -17,10 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const (
-	tracerName      = "github.com/oluwajubelo1/otellix"
-	defaultSpanName = "llm.call"
-)
+const tracerName = "github.com/oluwajubelo1/otellix"
 
 // Metrics instruments — initialised once via sync.Once.
 var (
@@ -205,20 +204,13 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 
 	spanName := cfg.SpanName
 	if spanName == "" {
-		spanName = defaultSpanName
+		spanName = semconv.SpanName(semconv.Current(), cfg.Provider, cfg.Model, false)
 	}
 
 	ctx, span := tracing.Tracer(ctx, tracerName).Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
 	defer span.End()
 
-	span.SetAttributes(
-		attribute.String("llm.provider", cfg.Provider),
-		attribute.String("llm.model", cfg.Model),
-		attribute.String("llm.feature_id", cfg.FeatureID),
-		attribute.String("llm.user_id", cfg.UserID),
-		attribute.String("llm.project_id", cfg.ProjectID),
-		attribute.Bool("llm.user_attributed", cfg.UserID != ""),
-	)
+	span.SetAttributes(callStartAttributes(cfg, params, false)...)
 	cfg.setIdentityAttributes(span)
 
 	for k, v := range cfg.Attributes {
@@ -227,7 +219,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 
 	if cfg.EnablePromptFingerprint && cfg.PromptText != "" {
 		fingerprint := promptFingerprint(cfg.PromptText)
-		span.SetAttributes(attribute.String("llm.prompt_fingerprint", fingerprint))
+		span.SetAttributes(semconv.String("llm.prompt_fingerprint", semconv.PromptFingerprint, fingerprint)...)
 	}
 
 	cfg.flagUnpriced(ctx, span)
@@ -241,8 +233,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		span.SetAttributes(attribute.Bool("llm.error", true))
-		span.SetAttributes(attribute.String("llm.error_message", err.Error()))
+		span.SetAttributes(callErrorAttributes(err)...)
 
 		errType := "unknown"
 		switch err.(type) {
@@ -262,17 +253,9 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 	}
 
 	span.SetStatus(codes.Ok, "")
-	span.SetAttributes(
-		attribute.Int64("llm.input_tokens", result.InputTokens),
-		attribute.Int64("llm.output_tokens", result.OutputTokens),
-		attribute.Int64("llm.cache_read_tokens", result.CacheReadTokens),
-		attribute.Int64("llm.cache_write_tokens", result.CacheWriteTokens),
-		attribute.Float64("llm.latency_ms", latencyMs),
-	)
-
 	pricing, _ := cfg.pricing()
 	costUSD := pricing.cost(result)
-	span.SetAttributes(attribute.Float64("llm.cost_usd", costUSD))
+	span.SetAttributes(callUsageAttributes(result, result.Model, latencyMs, costUSD)...)
 
 	inputTokensCount.Add(ctx, result.InputTokens, metricAttrs)
 	outputTokensCount.Add(ctx, result.OutputTokens, metricAttrs)
@@ -309,10 +292,12 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		// If budget was exceeded but action was FallbackNotify, add a warning event.
 		remaining := enforcer.RemainingContext(ctx, cfg.UserID, cfg.ProjectID)
 		if remaining <= 0 {
-			span.AddEvent("budget.warning", trace.WithAttributes(
-				attribute.String("llm.user_id", cfg.UserID),
-				attribute.String("llm.project_id", cfg.ProjectID),
-				attribute.Float64("llm.budget_remaining", remaining),
+			span.AddEvent(eventName("budget.warning", semconv.BudgetWarningEvent), trace.WithAttributes(
+				slices.Concat(
+					semconv.String("llm.user_id", semconv.UserIDOtellix, cfg.UserID),
+					semconv.String("llm.project_id", semconv.ProjectID, cfg.ProjectID),
+					semconv.Float64("llm.budget_remaining", semconv.BudgetRemaining, remaining),
+				)...,
 			))
 		}
 	}
@@ -320,12 +305,14 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 	// Hook 4: Post-call anomaly logging.
 	if cfg.AnomalyConfig != nil && cfg.AnomalyConfig.Action == AnomalyLog {
 		if detection, isAnomaly := checkAnomaly(cfg, costUSD); isAnomaly {
-			span.AddEvent("llm.anomaly", trace.WithAttributes(
-				attribute.String("llm.anomaly.key", detection.Key),
-				attribute.Float64("llm.anomaly.current_cost", detection.CurrentCost),
-				attribute.Float64("llm.anomaly.average_cost", detection.AverageCost),
-				attribute.Float64("llm.anomaly.multiplier", detection.Multiplier),
-				attribute.Float64("llm.anomaly.threshold", detection.Threshold),
+			span.AddEvent(eventName("llm.anomaly", semconv.AnomalyEvent), trace.WithAttributes(
+				slices.Concat(
+					semconv.String("llm.anomaly.key", semconv.AnomalyKey, detection.Key),
+					semconv.Float64("llm.anomaly.current_cost", semconv.AnomalyCurrentCost, detection.CurrentCost),
+					semconv.Float64("llm.anomaly.average_cost", semconv.AnomalyAverageCost, detection.AverageCost),
+					semconv.Float64("llm.anomaly.multiplier", semconv.AnomalyMultiplier, detection.Multiplier),
+					semconv.Float64("llm.anomaly.threshold", semconv.AnomalyThreshold, detection.Threshold),
+				)...,
 			))
 			if cfg.AnomalyConfig.OnAnomaly != nil {
 				cfg.AnomalyConfig.OnAnomaly(ctx, detection)
