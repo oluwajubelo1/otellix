@@ -22,7 +22,7 @@ Related guides:
 ## Requirements
 
 - Laravel Go v0.1.2 or later, which needs Go 1.27.
-- Otellix v1.11.0 or later. The package requires it, so `go get` brings it in.
+- Otellix v1.12.0 or later. The package requires it, so `go get` brings it in.
 
 The package is its own Go module, so applications that don't use Laravel Go don't need Go 1.27 for Otellix.
 
@@ -618,9 +618,24 @@ GET /tickets/{ticket}/summary        420ms
 
 Each `llm.call` records the user (`llm.user_id`) and whether it was verified (`llm.user_verified`), the project, model, tokens and cost. See [Tracer Providers](tracer-providers.md) for how this works.
 
+### The OpenTelemetry GenAI names
+
+From v0.6.0 of the package, which requires Otellix v1.12.0, each span also records the names of the [OpenTelemetry GenAI semantic conventions](semantic-conventions.md), such as `user.id`, `gen_ai.provider.name` and `gen_ai.usage.input_tokens`, so tools built for them can read your spans. Otellix records the conventions' metrics alongside its own too.
+
+To record only one set of names, set `OTELLIX_SEMCONV` in `.env`:
+
+```ini
+# gen_ai records only the conventions' names, and names spans as they do,
+# such as "chat gpt-4o". legacy records only the original llm.* names.
+# dup, the default, records both.
+OTELLIX_SEMCONV=gen_ai
+```
+
+Laravel Go's `App.Run` copies `.env` into the process environment, where Otellix reads it, the first time the app makes a call. See [Semantic Conventions](semantic-conventions.md) for every name, and how to move your dashboards to the new ones.
+
 ### Metrics
 
-Laravel Go doesn't set up OpenTelemetry metrics, and Otellix records its metrics, such as `otellix.llm.cost.usd`, with OpenTelemetry's global meter provider. Until something sets one, they go nowhere. To serve them to Prometheus, set Otellix's Prometheus exporter as the global meter provider in `main.go`, and add a route for it:
+Laravel Go doesn't set up OpenTelemetry metrics, and Otellix records its metrics, such as `otellix.llm.cost.usd` and the conventions' `gen_ai.client.inference.duration`, with OpenTelemetry's global meter provider. Until something sets one, they go nowhere. To serve them to Prometheus, set Otellix's Prometheus exporter as the global meter provider in `main.go`, and add a route for it:
 
 ```go
 exporter, err := exporters.NewPrometheusExporter()

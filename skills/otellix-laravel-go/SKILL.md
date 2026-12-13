@@ -7,7 +7,7 @@ description: Adds LLM cost tracking, per-user and per-team spend limits, and tra
 
 Otellix's Laravel Go package charges each LLM call to the signed-in user, and to their team if you say how to find it. It holds calls to budgets set in `.env`, answers *429 Too Many Requests* once a budget runs out, and traces each call inside its request.
 
-This skill describes v0.5.2 of the package, with Otellix v1.11.2. Much of it is about mistakes that stop budgets working without any error: a call charged to no one, or priced at $0, still runs, so nothing looks wrong.
+This skill describes v0.6.0 of the package, with Otellix v1.12.0. Much of it is about mistakes that stop budgets working without any error: a call charged to no one, or priced at $0, still runs, so nothing looks wrong.
 
 ## 1. Install the package, and find its guide
 

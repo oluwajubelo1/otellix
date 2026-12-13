@@ -241,6 +241,12 @@ func TestSpansAreInsideTheRequestAndRecordTheUser(t *testing.T) {
 	if attrs["llm.user_id"] != "7" || attrs["llm.user_verified"] != "true" {
 		t.Errorf("llm.call records user %q verified %q, want user 7, verified", attrs["llm.user_id"], attrs["llm.user_verified"])
 	}
+	// By default, Otellix records the OpenTelemetry GenAI conventions'
+	// names too.
+	if attrs["user.id"] != "7" || attrs["otellix.user.verified"] != "true" || attrs["gen_ai.operation.name"] != "chat" {
+		t.Errorf("llm.call records user.id %q, otellix.user.verified %q and gen_ai.operation.name %q, want 7, true and chat",
+			attrs["user.id"], attrs["otellix.user.verified"], attrs["gen_ai.operation.name"])
+	}
 }
 
 func TestInvalidSettingsStopTheApplicationStarting(t *testing.T) {
