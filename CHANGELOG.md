@@ -2,6 +2,18 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [middleware/fiber v0.3.0] - 2026-12-13
+
+This release is of the Fiber middleware alone. Otellix itself stays at v1.12.0.
+
+### Changed
+
+- **The Fiber middleware requires Otellix v1.12.0, so by default the request span records the user and project under the names of the OpenTelemetry GenAI semantic conventions as well as the original `llm.*` names**: `user.id`, `otellix.user.id`, `otellix.user.verified`, `otellix.project.id`, `otellix.project.verified` and `otellix.user.attributed`. LLM spans and metrics get the conventions' names too. To record only one set, call `otellix.SetSemanticConventions` or set `OTELLIX_SEMCONV`: `gen_ai` for the conventions' names, or `legacy` for the original ones. If your app required an Otellix version before v1.12.0, upgrading the middleware also brings in the releases since then. See [What gets recorded on the request span](docs/middleware.md#what-gets-recorded-on-the-request-span).
+
+### Fixed
+
+- The middleware guide listed only the original `llm.*` names for the request span, though the Gin and Echo middleware have recorded the GenAI names too since v1.12.0. It now lists both.
+
 ## [integrations/laravelgo v0.6.0] - 2026-12-13
 
 This release is of the Laravel Go package alone. Otellix itself stays at v1.12.0.
@@ -194,6 +206,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[middleware/fiber v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/middleware/fiber/v0.2.0...middleware/fiber/v0.3.0
 [integrations/laravelgo v0.6.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.2...integrations/laravelgo/v0.6.0
 [1.12.0]: https://github.com/oluwajubelo1/otellix/compare/v1.11.2...v1.12.0
 [integrations/laravelgo v0.5.2]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.1...integrations/laravelgo/v0.5.2
