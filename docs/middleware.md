@@ -226,6 +226,8 @@ It needs **Go 1.25 or newer**, the same as Fiber v3 itself. The main Otellix mod
 
 > **Use `middleware/fiber` v0.2.0 or later with Otellix v1.8.0 or later.** Earlier Fiber versions can't tell Otellix that an ID came from your auth middleware, so budgets treat every ID from them as unverified and refuse budgeted calls. `WithVerifiedJWT` is also new in v0.2.0.
 
+From v0.3.0, `middleware/fiber` requires Otellix v1.12.0, so installing or updating it brings in the [OpenTelemetry GenAI names](semantic-conventions.md) on request spans, LLM spans and metrics. See [What gets recorded on the request span](#what-gets-recorded-on-the-request-span). With v0.2.0, require Otellix v1.12.0 in your app to get them: `go get github.com/oluwajubelo1/otellix@v1.12.0`.
+
 ### Basic setup
 
 ```go
@@ -345,16 +347,20 @@ With either, a forged token or header has no effect on attribution or budgets.
 
 ## What gets recorded on the request span
 
-| Attribute | When |
-| --- | --- |
-| `llm.user_id` | A user ID was found |
-| `llm.user_verified` | A user ID was found: `true` if it was verified |
-| `llm.project_id` | A project ID was found |
-| `llm.project_verified` | A project ID was found: `true` if it was verified |
-| `llm.user_attributed` | Always: `true` or `false` |
-| `http.method` | Always |
-| `http.route` | Always: the route pattern, e.g. `/users/:id` |
-| `http.status_code` | Always, after the handler finishes |
+| Original name | GenAI name | When |
+| --- | --- | --- |
+| `llm.user_id` | `user.id` and `otellix.user.id` | A user ID was found |
+| `llm.user_verified` | `otellix.user.verified` | A user ID was found: `true` if it was verified |
+| `llm.project_id` | `otellix.project.id` | A project ID was found |
+| `llm.project_verified` | `otellix.project.verified` | A project ID was found: `true` if it was verified |
+| `llm.user_attributed` | `otellix.user.attributed` | Always: `true` or `false` |
+| `http.method` | `http.method` | Always |
+| `http.route` | `http.route` | Always: the route pattern, e.g. `/users/:id` |
+| `http.status_code` | `http.status_code` | Always, after the handler finishes |
+
+From Otellix v1.12.0, the request span records both names by default. To record only one set, call `otellix.SetSemanticConventions` or set `OTELLIX_SEMCONV`: `gen_ai` for the GenAI names, or `legacy` for the original ones. The `http.*` attributes keep their names either way. See [Semantic Conventions](semantic-conventions.md).
+
+Gin and Echo are part of the main Otellix module, so they record the GenAI names from v1.12.0. Fiber is a separate module and records them from `middleware/fiber` v0.3.0, or with v0.2.0 once your app requires Otellix v1.12.0.
 
 The LLM spans created inside the request are children of this span, so in your tracing backend you see the HTTP request and every LLM call it made in one trace.
 
