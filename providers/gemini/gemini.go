@@ -96,12 +96,29 @@ func (p *Provider) Call(ctx context.Context, params providers.CallParams) (provi
 	}
 
 	if resp.UsageMetadata != nil {
-		result.InputTokens = int64(resp.UsageMetadata.PromptTokenCount)
-		result.OutputTokens = int64(resp.UsageMetadata.CandidatesTokenCount)
-		result.CacheReadTokens = int64(resp.UsageMetadata.CachedContentTokenCount)
+		result.InputTokens, result.OutputTokens, result.CacheReadTokens = tokenCounts(resp.UsageMetadata)
 	}
 
 	return result, nil
+}
+
+// tokenCounts maps Gemini's usage to Otellix's token counts, which are
+// priced separately: input that wasn't cached, output, and cache reads.
+//
+// Gemini counts its usage differently. Its prompt count includes the cached
+// content, which Otellix prices as cache reads, so the cached tokens are
+// taken out of the input. The results of tool executions, which the model
+// reads as input, and the model's thinking, which Gemini bills as output,
+// are counted apart from the prompt and the candidates, so they're added
+// to the input and the output.
+func tokenCounts(usage *genai.GenerateContentResponseUsageMetadata) (input, output, cacheRead int64) {
+	cacheRead = int64(usage.CachedContentTokenCount)
+	input = int64(usage.PromptTokenCount) + int64(usage.ToolUsePromptTokenCount) - cacheRead
+	if input < 0 {
+		input = 0
+	}
+	output = int64(usage.CandidatesTokenCount) + int64(usage.ThoughtsTokenCount)
+	return input, output, cacheRead
 }
 
 // classifyError wraps raw errors with typed Otellix error types.
@@ -188,8 +205,7 @@ func (s *geminiStream) Recv() (providers.StreamEvent, error) {
 	}
 
 	if resp.UsageMetadata != nil {
-		event.InputTokens = int64(resp.UsageMetadata.PromptTokenCount)
-		event.OutputTokens = int64(resp.UsageMetadata.CandidatesTokenCount)
+		event.InputTokens, event.OutputTokens, event.CacheReadTokens = tokenCounts(resp.UsageMetadata)
 	}
 
 	return event, nil
