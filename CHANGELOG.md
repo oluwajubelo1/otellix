@@ -2,6 +2,17 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [1.13.0] - 2026-12-13
+
+### Added
+
+- **Calls are recorded on the GenAI conventions' per-call token histograms**, `gen_ai.client.inference.operation.input_tokens` and `gen_ai.client.inference.operation.output_tokens`, in the default and `gen_ai` modes. Where the token counters show how many tokens your app uses in total, these show how big each call is, for percentiles and outliers, such as a prompt that grows with every message of a conversation. They use the conventions' buckets, from 1 to 67,108,864 tokens, and the same labels as `gen_ai.client.inference.duration`. Every call is recorded, a failed one with its `error.type`, and with 0 tokens if it reported none. Input tokens include cached tokens, and there's no `gen_ai.token.modality` label, as the conventions ask. The Laravel Go package and the Fiber middleware require v1.12.0, so with them, run `go get github.com/oluwajubelo1/otellix@v1.13.0` to get the histograms. See [Tokens per call](docs/semantic-conventions.md#tokens-per-call).
+- A "P95 Tokens per Call by Model" panel on the Grafana dashboard built on the conventions' metrics, `examples/docker-compose/dashboards/otellix-genai.json`.
+
+### Changed
+
+- **Otellix sends more metric series in the default and `gen_ai` modes**, since each histogram sends 17 series in Prometheus for each set of labels. To turn them off, drop them with an OpenTelemetry View: see [What they cost](docs/semantic-conventions.md#what-they-cost).
+
 ## [middleware/fiber v0.3.0] - 2026-12-13
 
 This release is of the Fiber middleware alone. Otellix itself stays at v1.12.0.
@@ -206,6 +217,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[1.13.0]: https://github.com/oluwajubelo1/otellix/compare/v1.12.0...v1.13.0
 [middleware/fiber v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/middleware/fiber/v0.2.0...middleware/fiber/v0.3.0
 [integrations/laravelgo v0.6.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.2...integrations/laravelgo/v0.6.0
 [1.12.0]: https://github.com/oluwajubelo1/otellix/compare/v1.11.2...v1.12.0
