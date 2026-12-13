@@ -2,6 +2,18 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [integrations/laravelgo v0.6.0] - 2026-12-13
+
+This release is of the Laravel Go package alone. Otellix itself stays at v1.12.0.
+
+### Changed
+
+- **The package requires Otellix v1.12.0, so by default LLM spans and metrics record the names of the OpenTelemetry GenAI semantic conventions as well as the original `llm.*` names**, such as `user.id`, `gen_ai.provider.name` and `gen_ai.usage.input_tokens`. To record only one set, set `OTELLIX_SEMCONV` in `.env`: `gen_ai` for the conventions' names, or `legacy` for the original ones. Recording both sends about twice as many metric series. See [The OpenTelemetry GenAI names](docs/laravel-go.md#the-opentelemetry-genai-names).
+
+### Fixed
+
+- **Calls through Otellix's Gemini provider are charged the right amount.** With v1.12.0, cached tokens are no longer charged twice, and thinking and tool-result tokens are charged. Calls that use cached content cost less than before, and calls to thinking models cost more, so they use up budgets sooner. See [Gemini token counts](docs/providers.md#gemini-token-counts).
+
 ## [1.12.0] - 2026-12-13
 
 ### Added
@@ -182,6 +194,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[integrations/laravelgo v0.6.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.2...integrations/laravelgo/v0.6.0
 [1.12.0]: https://github.com/oluwajubelo1/otellix/compare/v1.11.2...v1.12.0
 [integrations/laravelgo v0.5.2]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.1...integrations/laravelgo/v0.5.2
 [1.11.2]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...v1.11.2
