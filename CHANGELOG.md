@@ -2,6 +2,17 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [1.14.0] - 2026-12-13
+
+### Added
+
+- **Streams record how long they took to send their first chunk**, as the GenAI conventions define it: on the `gen_ai.client.inference.time_to_first_chunk` histogram, in seconds, and on the stream's span as `gen_ai.response.time_to_first_chunk`, in the default and `gen_ai` modes. It's the wait before a user sees any of a streamed answer. It's timed from when `TraceStream` starts the stream, so it includes connecting to the provider, to when the first chunk arrives, before your code sees it. Events with only usage aren't chunks, and calls that don't stream, or streams that end or fail before a chunk, aren't recorded. The histogram has the conventions' buckets, from 0.01 to 60 seconds, and no `error.type` label. Otellix's streams carry text, so for a model that thinks or calls a tool before it answers, this is the time to its first text. The Laravel Go package and the Fiber middleware require v1.12.0, so with them, run `go get github.com/oluwajubelo1/otellix@v1.14.0` to get it. See [Time to first chunk](docs/semantic-conventions.md#time-to-first-chunk).
+- A "P95 Time to First Chunk by Model" panel on the Grafana dashboard built on the conventions' metrics. The Docker demo's `chat` calls now stream, so the panel has data.
+
+### Changed
+
+- **Otellix sends more metric series in the default and `gen_ai` modes when your app streams**, since the histogram sends 15 series in Prometheus for each set of labels. To turn it off, drop it with an OpenTelemetry View: see [Time to first chunk](docs/semantic-conventions.md#time-to-first-chunk).
+
 ## [1.13.0] - 2026-12-13
 
 ### Added
@@ -217,6 +228,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[1.14.0]: https://github.com/oluwajubelo1/otellix/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/oluwajubelo1/otellix/compare/v1.12.0...v1.13.0
 [middleware/fiber v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/middleware/fiber/v0.2.0...middleware/fiber/v0.3.0
 [integrations/laravelgo v0.6.0]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.2...integrations/laravelgo/v0.6.0
