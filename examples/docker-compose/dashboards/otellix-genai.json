@@ -421,6 +421,38 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "PBFA97CFB590B2093"
+      },
+      "description": "How long streams take to send their first chunk, the wait before a user sees any of the answer, from gen_ai.client.inference.time_to_first_chunk. Measured from the start of the stream, including connecting to the provider, to its first piece of text. Only streams are recorded. See docs/semantic-conventions.md#time-to-first-chunk.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          }
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 40
+      },
+      "id": 12,
+      "title": "P95 Time to First Chunk by Model",
+      "type": "timeseries",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_client_inference_time_to_first_chunk_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{gen_ai_request_model}}",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,

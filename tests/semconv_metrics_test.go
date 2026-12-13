@@ -5,7 +5,10 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -387,4 +390,193 @@ func TestUnpricedCallsOnTheGenAIMetric(t *testing.T) {
 		"gen_ai.operation.name": "generate_content",
 	})
 	onePoint(t, "otellix.llm.calls.unpriced", "model", model) // dup mode keeps the original
+}
+
+const timeToFirstChunk = "gen_ai.client.inference.time_to_first_chunk"
+
+// chunkStream returns its events in turn, pausing before the one at
+// pauseAt, then ends with err, or io.EOF if err is nil.
+type chunkStream struct {
+	events  []providers.StreamEvent
+	pauseAt int
+	pause   time.Duration
+	err     error
+	sent    int
+}
+
+func (s *chunkStream) Recv() (providers.StreamEvent, error) {
+	if s.sent == len(s.events) {
+		if s.err != nil {
+			return providers.StreamEvent{}, s.err
+		}
+		return providers.StreamEvent{}, io.EOF
+	}
+	if s.sent == s.pauseAt {
+		time.Sleep(s.pause)
+	}
+	s.sent++
+	return s.events[s.sent-1], nil
+}
+
+func (s *chunkStream) Close() error { return nil }
+
+// chunkStreamProvider is an "openai" provider whose streams take connect to
+// start, then return stream's events.
+type chunkStreamProvider struct {
+	providers.MockProvider
+	connect time.Duration
+	stream  chunkStream
+}
+
+func (p *chunkStreamProvider) Name() string { return "openai" }
+
+func (p *chunkStreamProvider) Stream(context.Context, providers.CallParams) (providers.Stream, error) {
+	time.Sleep(p.connect)
+	stream := p.stream
+	return &stream, nil
+}
+
+// streamForFeature streams from provider for feature, reads the stream to
+// its end and returns the error it ended with, other than io.EOF.
+func streamForFeature(t *testing.T, provider providers.Provider, feature string) error {
+	t.Helper()
+	readMetrics(t) // install the reader before the stream is recorded
+	stream, err := otellix.TraceStream(context.Background(), provider, providers.CallParams{Model: "gpt-4o"}, otellix.WithFeatureID(feature))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	for {
+		if _, err := stream.Recv(); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+func TestStreamRecordsTimeToFirstChunk(t *testing.T) {
+	const feature = "semconv-metrics-first-chunk"
+	spans := recordSpans(t)
+	// The stream takes 20ms to start and 30ms more to send its first token.
+	// The event before it has only usage, as Anthropic's message_start does,
+	// which the conventions don't count as a chunk.
+	provider := &chunkStreamProvider{connect: 20 * time.Millisecond, stream: chunkStream{
+		events: []providers.StreamEvent{
+			{InputTokens: 12},
+			{Token: "Hel"},
+			{Token: "lo"},
+			{OutputTokens: 2},
+		},
+		pauseAt: 1,
+		pause:   30 * time.Millisecond,
+	}}
+	if err := streamForFeature(t, provider, feature); err != nil {
+		t.Fatal(err)
+	}
+
+	point := onePoint(t, timeToFirstChunk, genaiFeature, feature)
+	if point.count != 1 || point.value < 0.05 {
+		t.Errorf("%s: %d streams taking %vs, want 1 taking at least 0.05s, from the stream's start", timeToFirstChunk, point.count, point.value)
+	}
+	if d := onePoint(t, duration, genaiFeature, feature); point.value > d.value {
+		t.Errorf("%s = %vs, more than the stream's whole duration, %vs", timeToFirstChunk, point.value, d.value)
+	}
+	if !slices.Equal(point.bounds, []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}) {
+		t.Errorf("%s buckets = %v, want the conventions'", timeToFirstChunk, point.bounds)
+	}
+	wantLabels(t, timeToFirstChunk, point.attrs, map[string]string{
+		"gen_ai.operation.name": "chat",
+		"gen_ai.provider.name":  "openai",
+		"gen_ai.request.model":  "gpt-4o",
+	})
+	for _, label := range []attribute.Key{"gen_ai.response.model", "error.type", "gen_ai.token.modality"} {
+		if point.attrs.HasValue(label) {
+			t.Errorf("%s has a %s label, want none", timeToFirstChunk, label)
+		}
+	}
+
+	onSpan, err := strconv.ParseFloat(spanAttr(t, spans, "gen_ai.response.time_to_first_chunk"), 64)
+	if err != nil || onSpan != point.value {
+		t.Errorf("span's gen_ai.response.time_to_first_chunk = %v (%v), want the metric's %v", onSpan, err, point.value)
+	}
+}
+
+func TestTimeToFirstChunkIsRecordedOnceEvenIfTheStreamFailsAfterIt(t *testing.T) {
+	const feature = "semconv-metrics-first-chunk-then-error"
+	provider := &chunkStreamProvider{stream: chunkStream{
+		events: []providers.StreamEvent{{Token: "Hel"}, {Token: "lo"}},
+		err:    errors.New("connection reset"),
+	}}
+	if err := streamForFeature(t, provider, feature); err == nil {
+		t.Fatal("the stream ended with io.EOF, want its error")
+	}
+
+	// The chunk arrived, so it's recorded, without the error the stream
+	// ended with, which the duration records.
+	point := onePoint(t, timeToFirstChunk, genaiFeature, feature)
+	if point.count != 1 || point.attrs.HasValue("error.type") {
+		t.Errorf("%s: %d streams with labels %v, want 1 with no error.type", timeToFirstChunk, point.count, point.attrs.ToSlice())
+	}
+	wantLabels(t, duration, onePoint(t, duration, genaiFeature, feature).attrs, map[string]string{"error.type": "_OTHER"})
+}
+
+func TestTimeToFirstChunkIsOnlyForStreamsThatSendOne(t *testing.T) {
+	for name, call := range map[string]func(t *testing.T, feature string){
+		"a call that doesn't stream": func(t *testing.T, feature string) {
+			traceForMetrics(t, &providers.MockProvider{ProviderName: "openai", Result: cachedCall}, feature)
+		},
+		"a stream with only usage": func(t *testing.T, feature string) {
+			provider := &chunkStreamProvider{stream: chunkStream{events: []providers.StreamEvent{{InputTokens: 12}}}}
+			if err := streamForFeature(t, provider, feature); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a stream that fails before its first chunk": func(t *testing.T, feature string) {
+			provider := &chunkStreamProvider{stream: chunkStream{
+				events: []providers.StreamEvent{{InputTokens: 12}},
+				err:    errors.New("connection reset"),
+			}}
+			if err := streamForFeature(t, provider, feature); err == nil {
+				t.Fatal("the stream ended with io.EOF, want its error")
+			}
+		},
+		"a stream that fails to start": func(t *testing.T, feature string) {
+			mock := &providers.MockProvider{ProviderName: "openai", Err: errors.New("connection refused")}
+			if err := streamForFeature(t, mock, feature); err == nil {
+				t.Fatal("the stream started, want its error")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			feature := "semconv-metrics-no-first-chunk-" + strings.ReplaceAll(name, " ", "-")
+			spans := recordSpans(t)
+			call(t, feature)
+
+			onePoint(t, duration, genaiFeature, feature) // the call was recorded
+			if points := metricPoints(t, timeToFirstChunk, genaiFeature, feature); len(points) != 0 {
+				t.Errorf("%s recorded, want nothing without a chunk", timeToFirstChunk)
+			}
+			if got := spanAttr(t, spans, "gen_ai.response.time_to_first_chunk"); got != "" {
+				t.Errorf("span's gen_ai.response.time_to_first_chunk = %s, want it left out", got)
+			}
+		})
+	}
+}
+
+func TestLegacyConventionsRecordNoTimeToFirstChunk(t *testing.T) {
+	useSemConv(t, otellix.SemConvLegacy)
+	const feature = "semconv-metrics-first-chunk-legacy"
+	spans := recordSpans(t)
+	provider := &chunkStreamProvider{stream: chunkStream{events: []providers.StreamEvent{{Token: "Hello"}}}}
+	if err := streamForFeature(t, provider, feature); err != nil {
+		t.Fatal(err)
+	}
+
+	if points := metricPoints(t, timeToFirstChunk, genaiFeature, feature); len(points) != 0 {
+		t.Errorf("%s recorded, want only Otellix's original metrics", timeToFirstChunk)
+	}
+	if got := spanAttr(t, spans, "gen_ai.response.time_to_first_chunk"); got != "" {
+		t.Errorf("span's gen_ai.response.time_to_first_chunk = %s, want only the original names", got)
+	}
 }

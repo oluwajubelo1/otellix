@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand"
 	"os"
@@ -99,19 +101,56 @@ func main() {
 			}
 		}
 
-		_, err := otellix.Trace(context.Background(), mock,
-			providers.CallParams{
-				Model:    m.model,
-				Messages: []providers.Message{{Role: "user", Content: "Demo prompt"}},
-			},
+		params := providers.CallParams{
+			Model:    m.model,
+			Messages: []providers.Message{{Role: "user", Content: "Demo prompt"}},
+		}
+		opts := []otellix.Option{
 			otellix.WithProvider(m.provider),
 			otellix.WithFeatureID(feature),
 			otellix.WithUserID(user),
 			otellix.WithProjectID("demo-project"),
 			otellix.WithBudgetConfig(budgetCfg),
-		)
+		}
+		var err error
+		if feature == "chat" {
+			// Chat answers stream, as in a chat UI, and take a while to
+			// start, so the time to first chunk panel has data.
+			wait := time.Duration(200+rand.Intn(1300)) * time.Millisecond
+			err = streamCall(slowStart{mock, wait}, params, opts)
+		} else {
+			_, err = otellix.Trace(context.Background(), mock, params, opts...)
+		}
 		if err != nil {
 			log.Printf("Call error (expected in demo): %v", err)
+		}
+	}
+}
+
+// slowStart is a mock provider whose streams take wait to start, like a
+// model working out the first words of its answer.
+type slowStart struct {
+	*providers.MockProvider
+	wait time.Duration
+}
+
+func (p slowStart) Stream(ctx context.Context, params providers.CallParams) (providers.Stream, error) {
+	time.Sleep(p.wait)
+	return p.MockProvider.Stream(ctx, params)
+}
+
+// streamCall streams an answer from provider and reads it to the end.
+func streamCall(provider providers.Provider, params providers.CallParams, opts []otellix.Option) error {
+	stream, err := otellix.TraceStream(context.Background(), provider, params, opts...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	for {
+		if _, err := stream.Recv(); errors.Is(err, io.EOF) {
+			return nil
+		} else if err != nil {
+			return err
 		}
 	}
 }

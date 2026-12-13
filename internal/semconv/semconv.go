@@ -96,6 +96,7 @@ const (
 	RequestTemperature         = "gen_ai.request.temperature"
 	RequestStream              = "gen_ai.request.stream"
 	ResponseModel              = "gen_ai.response.model"
+	ResponseTimeToFirstChunk   = "gen_ai.response.time_to_first_chunk"
 	UsageInputTokens           = "gen_ai.usage.input_tokens"
 	UsageOutputTokens          = "gen_ai.usage.output_tokens"
 	UsageCacheReadInputTokens  = "gen_ai.usage.cache_read.input_tokens"
@@ -130,6 +131,7 @@ const (
 	MetricUsageCacheWriteTokens = "gen_ai.client.inference.usage.cache_write.input_tokens"
 	MetricOperationInputTokens  = "gen_ai.client.inference.operation.input_tokens"
 	MetricOperationOutputTokens = "gen_ai.client.inference.operation.output_tokens"
+	MetricTimeToFirstChunk      = "gen_ai.client.inference.time_to_first_chunk"
 
 	// The conventions have no cost metric yet. The currency is in the name
 	// because Prometheus leaves the unit out of the names it exports.
@@ -144,6 +146,10 @@ var DurationBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 
 // TokenBuckets are the bucket boundaries, in tokens, the conventions give for
 // gen_ai.client.inference.operation.input_tokens and output_tokens.
 var TokenBuckets = []float64{1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864}
+
+// TimeToFirstChunkBuckets are the bucket boundaries, in seconds, the
+// conventions give for gen_ai.client.inference.time_to_first_chunk.
+var TimeToFirstChunkBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
 
 // ModalityFor returns the gen_ai.token.modality value for a modality a
 // provider reports, or ModalityUnknown if it isn't one the conventions name.

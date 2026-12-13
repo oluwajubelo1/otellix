@@ -23,6 +23,7 @@ var (
 	genaiCacheWriteTokens metric.Int64Counter
 	genaiCallInputTokens  metric.Int64Histogram
 	genaiCallOutputTokens metric.Int64Histogram
+	genaiTimeToFirstChunk metric.Float64Histogram
 	genaiCost             metric.Float64Counter
 	genaiUnpriced         metric.Int64Counter
 )
@@ -59,6 +60,11 @@ func initGenAIMetrics(meter metric.Meter) {
 		metric.WithDescription("The number of output (completion) tokens used per inference operation, including reasoning tokens."),
 		metric.WithUnit("{token}"),
 		metric.WithExplicitBucketBoundaries(semconv.TokenBuckets...),
+	)
+	genaiTimeToFirstChunk, _ = meter.Float64Histogram(semconv.MetricTimeToFirstChunk,
+		metric.WithDescription("Time from the start of a streaming inference operation to the first chunk in its response."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(semconv.TimeToFirstChunkBuckets...),
 	)
 	genaiCost, _ = meter.Float64Counter(semconv.MetricCostUSD,
 		metric.WithDescription("Cost of LLM calls in US dollars, from Otellix's pricing table."),
@@ -153,4 +159,16 @@ func recordGenAIMetrics(ctx context.Context, cfg *Config, usage providers.CallRe
 	if err == nil || costUSD > 0 {
 		genaiCost.Add(ctx, costUSD, metric.WithAttributes(attrs...))
 	}
+}
+
+// recordTimeToFirstChunk records how long a stream took to send its first
+// chunk, if the semantic conventions mode records the conventions' names.
+// The conventions record it without an error type, since the chunk arrived
+// whatever happens to the stream after it, and without a response model,
+// which streams don't report.
+func recordTimeToFirstChunk(ctx context.Context, cfg *Config, elapsed time.Duration) {
+	if !semconv.Current().EmitsGenAI() {
+		return
+	}
+	genaiTimeToFirstChunk.Record(ctx, elapsed.Seconds(), metric.WithAttributes(genaiMetricAttributes(cfg, "")...))
 }

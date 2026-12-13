@@ -78,6 +78,7 @@ This table lists each original name, the name Otellix records in its place under
 | | `gen_ai.request.max_tokens` | New. Only when you set `MaxTokens`. |
 | | `gen_ai.request.temperature` | New. Only when you set `Temperature`. |
 | | `gen_ai.request.stream` | New. `true` on `TraceStream` spans. Left out on calls that don't stream. |
+| | `gen_ai.response.time_to_first_chunk` | New. On streams, the seconds until the first chunk arrived. Left out on calls that don't stream, and on streams that send no text. See [Time to first chunk](#time-to-first-chunk). |
 | `llm.input_tokens` | `gen_ai.usage.input_tokens` | **Includes cached tokens**, unlike `llm.input_tokens`: see [Input tokens include cached tokens](#input-tokens-include-cached-tokens). |
 | `llm.output_tokens` | `gen_ai.usage.output_tokens` | The same value. |
 | `llm.cache_read_tokens` | `gen_ai.usage.cache_read.input_tokens` | Only when more than 0. |
@@ -138,6 +139,7 @@ Otellix's metrics count calls, tokens, cost and time, for dashboards and alerts.
 | `otellix.llm.errors.total` | *(none)* | Count failed calls from `gen_ai.client.inference.duration`, by its `error.type` label. |
 | *(none)* | `gen_ai.client.inference.operation.input_tokens` | New. A histogram of each call's input tokens, cached tokens included. See [Tokens per call](#tokens-per-call). |
 | *(none)* | `gen_ai.client.inference.operation.output_tokens` | New. A histogram of each call's output tokens. |
+| *(none)* | `gen_ai.client.inference.time_to_first_chunk` | New. A histogram, in seconds, of how long each stream took to send its first chunk. See [Time to first chunk](#time-to-first-chunk). |
 | `otellix.llm.cost.usd` | `otellix.client.inference.cost.usd` | The conventions don't cover cost yet: see [Cost](#cost). |
 | `otellix.llm.calls.unpriced` | `otellix.client.inference.unpriced` | See [Unpriced Models](unpriced-models.md). |
 
@@ -214,6 +216,28 @@ provider := sdkmetric.NewMeterProvider(
 
 Turning off the labels you don't need cuts their series too: see [Metric Labels & Cardinality](metric-labels.md).
 
+### Time to first chunk
+
+When your app streams an answer, the user sees nothing until the first piece of it arrives. That wait is often what makes an app feel slow, more than how long the whole answer takes. Otellix records it for every stream that sends text:
+
+- `gen_ai.client.inference.time_to_first_chunk` is a histogram, in seconds.
+- `gen_ai.response.time_to_first_chunk` is the same time, on the stream's span, so you can find the slow streams themselves.
+
+The clock starts when `TraceStream` starts the stream, before Otellix asks the provider for it, so it includes connecting to the provider. It stops when the first chunk arrives, before your code sees it. For example, the 95th percentile for each model:
+
+```promql
+histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_client_inference_time_to_first_chunk_seconds_bucket[5m])))
+```
+
+Things to know:
+
+- **A chunk is new output.** An event that carries only usage, as Anthropic's streams send first, isn't a chunk, as the conventions say. Otellix's streams carry text, so the first chunk is the first piece of text.
+- **Thinking and tool calls come before the text.** The conventions also count reasoning, tool calls, audio and images as chunks, and Otellix's streams don't carry those. For a model that thinks, or calls a tool, before it answers, Otellix's time to first chunk is the time to its first text, which is later. A stream that sends no text at all, such as one that only calls a tool, isn't recorded.
+- **Only streams that send a chunk are recorded.** Calls through `Trace` aren't streams, so they're left out. So are streams that fail, or end, before their first chunk. Their duration is still recorded on `gen_ai.client.inference.duration`.
+- **There's no `error.type` label.** The first chunk arrived, whatever happened to the stream after it, so a stream that fails part way is recorded like any other. There's no `gen_ai.response.model` either, since streams don't report it.
+- **The buckets are the conventions':** 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30 and 60 seconds. In Prometheus that's 15 series for each set of labels. To drop the metric, use a View with `sdkmetric.Instrument{Name: "gen_ai.client.inference.time_to_first_chunk"}`, as in [What they cost](#what-they-cost).
+- **Legacy mode doesn't record it,** since it has no original name.
+
 ### Token modality
 
 The conventions label token counts with their modality: `text`, `image`, `audio`, or `unknown` when it can't be known.
@@ -229,7 +253,7 @@ func (p *MyProvider) TokenModality() string { return "text" }
 
 ### A Grafana dashboard
 
-The [Docker demo stack](../examples/docker-compose) has two Grafana dashboards. "Otellix LLM Observability" is built on the original metrics. "Otellix LLM Observability (GenAI conventions)", in [`otellix-genai.json`](../examples/docker-compose/dashboards/otellix-genai.json), shows the same panels built on the new metrics, plus the cached share of input tokens, calls to unpriced models, and the 95th percentile of tokens per call for each model. Import it into your own Grafana to start from the new names.
+The [Docker demo stack](../examples/docker-compose) has two Grafana dashboards. "Otellix LLM Observability" is built on the original metrics. "Otellix LLM Observability (GenAI conventions)", in [`otellix-genai.json`](../examples/docker-compose/dashboards/otellix-genai.json), shows the same panels built on the new metrics, plus the cached share of input tokens, calls to unpriced models, and the 95th percentiles of tokens per call and of time to first chunk for each model. The demo's `chat` calls stream, so the time to first chunk panel has data. Import it into your own Grafana to start from the new names.
 
 ## Input tokens include cached tokens
 
@@ -316,6 +340,9 @@ The conventions are still marked as in development, so OpenTelemetry may rename 
 
 **My spans have both `llm.provider` and `gen_ai.provider.name`, and every metric has a twin. Is that a bug?**
 No, that's the default mode. Choose `SemConvGenAI` or `SemConvLegacy` to record one set.
+
+**Why is there no time to first chunk on my calls?**
+It's recorded only for streams that send text, in the default and GenAI modes: see [Time to first chunk](#time-to-first-chunk). Calls through `Trace` don't stream, so they have none.
 
 **How do I find the calls with the biggest prompts?**
 The [per-call token histograms](#tokens-per-call) show how big calls are, as percentiles for each model, feature or user. To find the calls themselves, search your traces for spans with a large `gen_ai.usage.input_tokens`.
