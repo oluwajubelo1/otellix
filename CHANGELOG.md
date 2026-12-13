@@ -2,6 +2,26 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [1.12.0] - 2026-12-13
+
+### Added
+
+- **Spans record the names of the OpenTelemetry GenAI semantic conventions**, version 0.1.0, as well as Otellix's original `llm.*` names, so tools built for the conventions can read Otellix's spans. They include `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `error.type` and `user.id`. Cost, budgets and identity, which the conventions don't cover, get `otellix.*` names, such as `otellix.cost.usd`. Spans also record `gen_ai.response.model`, `gen_ai.request.max_tokens`, `gen_ai.request.temperature` and `gen_ai.request.stream`, which had no original names. See [Semantic Conventions](docs/semantic-conventions.md).
+- **Calls are recorded on the conventions' metrics too**: `gen_ai.client.inference.duration`, in seconds, which counts failed calls with their `error.type`, and the `gen_ai.client.inference.usage.*` token counters. Cost and calls to unpriced models get `otellix.client.inference.cost.usd` and `otellix.client.inference.unpriced`, with the same labels, so cost can go next to token usage in one query. See [What metrics record](docs/semantic-conventions.md#what-metrics-record).
+- **`SetSemanticConventions`, or the `OTELLIX_SEMCONV` environment variable, chooses which names Otellix records**: both (`SemConvDup`, or `dup`, the default); only the conventions' names (`SemConvGenAI`, or `gen_ai`), which also names spans as the conventions do, such as `chat gpt-4o`; or only the original names (`SemConvLegacy`, or `legacy`), as before this release. `GenAISemConvVersion` holds the version of the conventions Otellix follows. See [The three modes](docs/semantic-conventions.md#the-three-modes).
+- `providers.ModalityReporter`, which a provider implements to say whether the tokens it counts are text, image or audio, for the conventions' `gen_ai.token.modality` label. The Anthropic, OpenAI, Gemini and Ollama providers report text. Other providers, and the SDK middleware, are recorded as `unknown`. See [Token modality](docs/semantic-conventions.md#token-modality).
+- A second Grafana dashboard in the Docker demo stack, built on the conventions' metrics: `examples/docker-compose/dashboards/otellix-genai.json`.
+- An agent skill that teaches coding agents to set up the Laravel Go package, installed with `npx skills add oluwajubelo1/otellix`. See [With a coding agent](docs/laravel-go.md#with-a-coding-agent).
+
+### Changed
+
+- **By default, Otellix records both sets of names, so spans have more attributes, and Otellix sends about twice as many metric series.** Nothing you built on the original names breaks. If your metrics backend bills by series, move your dashboards to the new names and switch to `SemConvGenAI`, or keep the original names alone with `SemConvLegacy`. The conventions count cached tokens as input tokens, so `gen_ai.usage.input_tokens` is larger than `llm.input_tokens` for calls that use the prompt cache. See [Moving from `llm.*` to `gen_ai.*`](docs/semantic-conventions.md#moving-from-llm-to-gen_ai).
+- A stream that fails to start records `llm.error_message` on its span, as other failed calls do.
+
+### Fixed
+
+- **Gemini calls were charged the wrong amount.** Gemini's prompt count includes cached content, which the provider also reported as cache reads, so cached tokens were charged twice, at the input and the cache-read price. Gemini counts a thinking model's thinking apart from its answer, and bills it as output, but the provider left it out, so calls to thinking models, such as Gemini 2.5 Pro, were undercharged and could spend past a budget. Tool results, which Gemini bills as input, were left out too. The provider now counts each token once, in calls and streams, so a call's tokens add up to Gemini's total: calls that use cached content cost less than before, and calls to thinking models cost more. Gemini streams report their cache reads too. See [Gemini token counts](docs/providers.md#gemini-token-counts).
+
 ## [integrations/laravelgo v0.5.2] - 2026-12-04
 
 This release is of the Laravel Go package alone. Otellix itself stays at v1.11.2.
@@ -162,6 +182,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[1.12.0]: https://github.com/oluwajubelo1/otellix/compare/v1.11.2...v1.12.0
 [integrations/laravelgo v0.5.2]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.1...integrations/laravelgo/v0.5.2
 [1.11.2]: https://github.com/oluwajubelo1/otellix/compare/v1.11.1...v1.11.2
 [integrations/laravelgo v0.5.1]: https://github.com/oluwajubelo1/otellix/compare/integrations/laravelgo/v0.5.0...integrations/laravelgo/v0.5.1
