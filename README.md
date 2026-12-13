@@ -67,7 +67,7 @@ Just add the Otellix handler to your LLM configuration.
 import "github.com/oluwajubelo1/otellix/integrations/langchaingo"
 
 handler := langchaingo.NewOtellixHandler(
-	langchaingo.WithProvider("openai"), // required for accurate llm.cost_usd
+	langchaingo.WithProvider("openai"), // required for accurate costs
 	langchaingo.WithModel("gpt-4o"),
 )
 p, _ := openai.New(openai.WithCallback(handler))
@@ -76,8 +76,8 @@ p, _ := openai.New(openai.WithCallback(handler))
 res, err := p.GenerateContent(ctx, parts)
 ```
 
-The handler records `llm.*` attributes on a span in the context, or creates its
-own `llm.call` span if none exists, so telemetry is always captured. Set
+The handler records its attributes on a span in the context, or creates its
+own span if none exists, so telemetry is always captured. Set
 `WithProvider`/`WithModel` (LangChainGo doesn't expose them in its callbacks)
 to enable cost tracking.
 
@@ -115,15 +115,18 @@ defer shutdown()
 ---
 
 ## 📊 Standardized OTel Attributes
-Otellix populates your spans with industry-standard attributes:
+Otellix records the names of the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) on its spans, so tools built for them can read Otellix's spans. By default it also records its original `llm.*` names, so dashboards built on them keep working:
 
-| Attribute | Description |
-|---|---|
-| `llm.provider` | The LLM provider (OpenAI, Anthropic, etc.) |
-| `llm.model` | The model used (e.g. `claude-sonnet-4-6`) |
-| `llm.input_tokens` / `llm.output_tokens` | Token usage for the call |
-| `llm.cache_read_tokens` | Tokens served from provider cache (Savings!) |
-| `llm.cost_usd` | Real-time USD cost of the call |
+| GenAI conventions | Original | Description |
+|---|---|---|
+| `gen_ai.provider.name` | `llm.provider` | The LLM provider (`openai`, `anthropic`, `gcp.gemini`, etc.) |
+| `gen_ai.request.model` | `llm.model` | The model used (e.g. `claude-sonnet-4-6`) |
+| `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` | `llm.input_tokens` / `llm.output_tokens` | Token usage for the call. The conventions' input tokens include cached tokens. |
+| `gen_ai.usage.cache_read.input_tokens` | `llm.cache_read_tokens` | Tokens served from provider cache (Savings!) |
+| `otellix.cost.usd` | `llm.cost_usd` | Real-time USD cost of the call |
+| `user.id` | `llm.user_id` | The user the call is charged to |
+
+Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEMCONV=gen_ai`, to record only the conventions' names. See [Semantic Conventions](docs/semantic-conventions.md) for every name and how to move your dashboards.
 
 ---
 
@@ -142,6 +145,7 @@ Otellix populates your spans with industry-standard attributes:
 
 ## 📖 Deep Dives
 *   [**Architecture**](docs/architecture.md) — How Otellix fits into the OTel ecosystem.
+*   [**Semantic Conventions**](docs/semantic-conventions.md) — The OpenTelemetry GenAI names Otellix records on spans, choosing them or the original `llm.*` names, and moving your dashboards.
 *   [**Tracer Providers**](docs/tracer-providers.md) — Which provider records Otellix's spans, and using Otellix in apps that trace with their own.
 *   [**Budget Guardrails**](docs/budget-guardrails.md) — Limits, fallback actions, a hook for calls over a limit, seeing what's been spent, Redis & InMemory stores.
 *   [**Budget Reservations & Cost Estimates**](docs/budget-reservations.md) — Keeping concurrent calls within a limit, and how costs are estimated.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 	"github.com/oluwajubelo1/otellix/internal/tracing"
 	"github.com/oluwajubelo1/otellix/providers"
 	"go.opentelemetry.io/otel/attribute"
@@ -93,19 +94,12 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 
 	spanName := cfg.SpanName
 	if spanName == "" {
-		spanName = defaultSpanName + ".stream"
+		spanName = semconv.SpanName(semconv.Current(), cfg.Provider, cfg.Model, true)
 	}
 
 	ctx, span := tracing.Tracer(ctx, tracerName).Start(ctx, spanName, trace.WithSpanKind(trace.SpanKindClient))
 
-	span.SetAttributes(
-		attribute.String("llm.provider", cfg.Provider),
-		attribute.String("llm.model", cfg.Model),
-		attribute.String("llm.feature_id", cfg.FeatureID),
-		attribute.String("llm.user_id", cfg.UserID),
-		attribute.String("llm.project_id", cfg.ProjectID),
-		attribute.Bool("llm.user_attributed", cfg.UserID != ""),
-	)
+	span.SetAttributes(callStartAttributes(cfg, params, true)...)
 	cfg.setIdentityAttributes(span)
 
 	for k, v := range cfg.Attributes {
@@ -114,7 +108,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 
 	if cfg.EnablePromptFingerprint && cfg.PromptText != "" {
 		fingerprint := promptFingerprint(cfg.PromptText)
-		span.SetAttributes(attribute.String("llm.prompt_fingerprint", fingerprint))
+		span.SetAttributes(semconv.String("llm.prompt_fingerprint", semconv.PromptFingerprint, fingerprint)...)
 	}
 
 	cfg.flagUnpriced(ctx, span)
@@ -124,7 +118,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	baseStream, err := provider.Stream(ctx, params)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
-		span.SetAttributes(attribute.Bool("llm.error", true))
+		span.SetAttributes(callErrorAttributes(err)...)
 		span.End()
 		reservation.Release(ctx)
 		return nil, err
@@ -187,7 +181,7 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 	// counts it.
 	if s.enforcer != nil && evt.Token != "" && !s.overLimit && !s.cover() {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
-			s.span.AddEvent("budget.aborted")
+			s.span.AddEvent(eventName("budget.aborted", semconv.BudgetAbortedEvent))
 			_ = s.Close() // the budget error is what the caller needs
 			refusal := s.enforcer.BudgetErrorContext(s.ctx, s.cfg.UserID, s.cfg.ProjectID)
 			s.enforcer.reportExceeded(s.ctx, s.cfg.UserID, s.cfg.ProjectID, FallbackBlock, refusal)
@@ -275,18 +269,17 @@ func (s *Stream) Close() error {
 	// Finalize OTel Span
 	if s.err != nil {
 		s.span.SetStatus(codes.Error, s.err.Error())
-		s.span.SetAttributes(attribute.Bool("llm.error", true), attribute.String("llm.error_message", s.err.Error()))
+		s.span.SetAttributes(callErrorAttributes(s.err)...)
 	} else {
 		s.span.SetStatus(codes.Ok, "")
 	}
-	s.span.SetAttributes(
-		attribute.Int64("llm.input_tokens", s.inputTokens),
-		attribute.Int64("llm.output_tokens", s.outputTokens),
-		attribute.Int64("llm.cache_read_tokens", s.cacheReadTokens),
-		attribute.Int64("llm.cache_write_tokens", s.cacheWriteTokens),
-		attribute.Float64("llm.latency_ms", latencyMs),
-		attribute.Float64("llm.cost_usd", s.costUSD),
-	)
+	// Streams don't report which model answered.
+	s.span.SetAttributes(callUsageAttributes(providers.CallResult{
+		InputTokens:      s.inputTokens,
+		OutputTokens:     s.outputTokens,
+		CacheReadTokens:  s.cacheReadTokens,
+		CacheWriteTokens: s.cacheWriteTokens,
+	}, "", latencyMs, s.costUSD)...)
 
 	metricAttrs := metricAttributes(s.cfg)
 

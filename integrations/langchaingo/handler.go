@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/oluwajubelo1/otellix"
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 	"github.com/oluwajubelo1/otellix/providers"
 	"github.com/tmc/langchaingo/callbacks"
 	"github.com/tmc/langchaingo/llms"
@@ -31,14 +32,14 @@ type Option func(*OtellixHandler)
 
 // WithProvider sets the LLM provider name (e.g. "openai", "anthropic") used for
 // cost calculation. LangChainGo does not expose the provider in its callbacks,
-// so set this to get accurate llm.cost_usd values.
+// so set this to get accurate cost values.
 func WithProvider(provider string) Option {
 	return func(h *OtellixHandler) { h.provider = provider }
 }
 
 // WithModel sets the model name (e.g. "gpt-4o") used for cost calculation.
 // LangChainGo does not reliably expose the model in its callbacks, so set this
-// to get accurate llm.cost_usd values.
+// to get accurate cost values.
 func WithModel(model string) Option {
 	return func(h *OtellixHandler) { h.model = model }
 }
@@ -56,30 +57,21 @@ func NewOtellixHandler(opts ...Option) *OtellixHandler {
 // HandleLLMStart is called when an LLM starts.
 func (h *OtellixHandler) HandleLLMStart(ctx context.Context, prompts []string) {
 	span := trace.SpanFromContext(ctx)
-	span.AddEvent("llm.start", trace.WithAttributes(
-		attribute.Int("llm.prompt_count", len(prompts)),
+	span.AddEvent(startEvent(), trace.WithAttributes(
+		countAttributes("llm.prompt_count", semconv.LangChainPromptCount, len(prompts))...,
 	))
 }
 
 // HandleLLMGenerateContentStart is called when an LLM starts.
 func (h *OtellixHandler) HandleLLMGenerateContentStart(ctx context.Context, ms []llms.MessageContent) {
 	span := trace.SpanFromContext(ctx)
-	span.AddEvent("llm.start", trace.WithAttributes(
-		attribute.Int("llm.message_count", len(ms)),
+	span.AddEvent(startEvent(), trace.WithAttributes(
+		countAttributes("llm.message_count", semconv.LangChainMessageCount, len(ms))...,
 	))
 }
 
 // HandleLLMGenerateContentEnd is called when an LLM finishes.
 func (h *OtellixHandler) HandleLLMGenerateContentEnd(ctx context.Context, res *llms.ContentResponse) {
-	// LangChainGo does not create a span itself and passes the caller's context
-	// through unchanged, so if it contains no recording span we create our own
-	// to guarantee telemetry is always exported.
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
-		_, span = otel.Tracer(tracerName).Start(ctx, "llm.call")
-		defer span.End()
-	}
-
 	// 1. Extract usage metrics.
 	usage := extractUsage(res)
 
@@ -99,38 +91,111 @@ func (h *OtellixHandler) HandleLLMGenerateContentEnd(ctx context.Context, res *l
 	if provider == "" {
 		provider = "unknown"
 	}
-	if model == "" {
-		model = "unknown"
+	// The original names record a model that wasn't found as "unknown"; the
+	// conventions' names leave it out.
+	legacyModel := model
+	if legacyModel == "" {
+		legacyModel = "unknown"
+	}
+
+	// LangChainGo does not create a span itself and passes the caller's context
+	// through unchanged, so if it contains no recording span we create our own
+	// to guarantee telemetry is always exported.
+	mode := semconv.Current()
+	span := trace.SpanFromContext(ctx)
+	if !span.IsRecording() {
+		_, span = otel.Tracer(tracerName).Start(ctx, semconv.SpanName(mode, provider, model, false))
+		defer span.End()
 	}
 
 	// 3. Compute cost.
-	costUSD := otellix.CalculateCost(provider, model, usage)
+	costUSD := otellix.CalculateCost(provider, legacyModel, usage)
 
 	// 4. Record attributes.
-	attrs := []attribute.KeyValue{
-		attribute.String("llm.provider", provider),
-		attribute.String("llm.model", model),
-		attribute.Int64("llm.input_tokens", usage.InputTokens),
-		attribute.Int64("llm.output_tokens", usage.OutputTokens),
-		attribute.Int64("llm.cache_read_tokens", usage.CacheReadTokens),
-		attribute.Int64("llm.cache_write_tokens", usage.CacheWriteTokens),
-		attribute.Float64("llm.cost_usd", costUSD),
+	userID := otellix.UserFromContext(ctx)
+	projectID := otellix.ProjectFromContext(ctx)
+	var attrs []attribute.KeyValue
+	if mode.EmitsLegacy() {
+		attrs = append(attrs,
+			attribute.String("llm.provider", provider),
+			attribute.String("llm.model", legacyModel),
+			attribute.Int64("llm.input_tokens", usage.InputTokens),
+			attribute.Int64("llm.output_tokens", usage.OutputTokens),
+			attribute.Int64("llm.cache_read_tokens", usage.CacheReadTokens),
+			attribute.Int64("llm.cache_write_tokens", usage.CacheWriteTokens),
+			attribute.Float64("llm.cost_usd", costUSD),
+		)
+		if userID != "" {
+			attrs = append(attrs, attribute.String("llm.user_id", userID))
+		}
+		if projectID != "" {
+			attrs = append(attrs, attribute.String("llm.project_id", projectID))
+		}
 	}
-	if userID := otellix.UserFromContext(ctx); userID != "" {
-		attrs = append(attrs, attribute.String("llm.user_id", userID))
-	}
-	if projectID := otellix.ProjectFromContext(ctx); projectID != "" {
-		attrs = append(attrs, attribute.String("llm.project_id", projectID))
+	if mode.EmitsGenAI() {
+		attrs = append(attrs,
+			attribute.String(semconv.OperationName, semconv.OperationFor(provider)),
+			attribute.String(semconv.ProviderName, semconv.ProviderNameFor(provider)),
+			// The conventions' input tokens include cached tokens.
+			attribute.Int64(semconv.UsageInputTokens, usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens),
+			attribute.Int64(semconv.UsageOutputTokens, usage.OutputTokens),
+			attribute.Float64(semconv.CostUSD, costUSD),
+		)
+		if model != "" {
+			attrs = append(attrs, attribute.String(semconv.RequestModel, model))
+		}
+		if userID != "" {
+			attrs = append(attrs,
+				attribute.String(semconv.UserIDOtellix, userID),
+				attribute.String(semconv.UserID, userID),
+			)
+		}
+		if projectID != "" {
+			attrs = append(attrs, attribute.String(semconv.ProjectID, projectID))
+		}
 	}
 	span.SetAttributes(attrs...)
 
-	span.AddEvent("llm.end")
+	span.AddEvent(endEvent())
 }
 
 // HandleLLMError is called when an LLM errors.
 func (h *OtellixHandler) HandleLLMError(ctx context.Context, err error) {
 	span := trace.SpanFromContext(ctx)
 	span.RecordError(err)
+	if semconv.Current().EmitsGenAI() {
+		span.SetAttributes(attribute.String(semconv.ErrorType, semconv.ErrorTypeOther))
+	}
+}
+
+// startEvent and endEvent return the names of the events the handler adds:
+// the original names, unless only the new names are recorded.
+func startEvent() string {
+	if semconv.Current() == semconv.GenAI {
+		return semconv.LangChainGoStartEvent
+	}
+	return "llm.start"
+}
+
+func endEvent() string {
+	if semconv.Current() == semconv.GenAI {
+		return semconv.LangChainGoEndEvent
+	}
+	return "llm.end"
+}
+
+// countAttributes returns a count under its original name, its new name, or
+// both, as the mode asks.
+func countAttributes(legacy, name string, n int) []attribute.KeyValue {
+	mode := semconv.Current()
+	var attrs []attribute.KeyValue
+	if mode.EmitsLegacy() {
+		attrs = append(attrs, attribute.Int(legacy, n))
+	}
+	if mode.EmitsGenAI() {
+		attrs = append(attrs, attribute.Int(name, n))
+	}
+	return attrs
 }
 
 // extractUsage attempts to find token usage in the Choice GenerationInfo.

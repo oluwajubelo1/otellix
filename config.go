@@ -4,8 +4,9 @@ package otellix
 import (
 	"context"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 )
 
 // contextKey is a private type to avoid collisions in context.Context.
@@ -76,10 +77,10 @@ func idFromContext(ctx context.Context, key, unverifiedKey contextKey) (id strin
 // IDs were verified.
 func (c *Config) setIdentityAttributes(span trace.Span) {
 	if c.UserID != "" {
-		span.SetAttributes(attribute.Bool("llm.user_verified", !c.userUnverified))
+		span.SetAttributes(semconv.Bool("llm.user_verified", semconv.UserVerified, !c.userUnverified)...)
 	}
 	if c.ProjectID != "" {
-		span.SetAttributes(attribute.Bool("llm.project_verified", !c.projectUnverified))
+		span.SetAttributes(semconv.Bool("llm.project_verified", semconv.ProjectVerified, !c.projectUnverified)...)
 	}
 }
 
@@ -114,7 +115,9 @@ type Config struct {
 	// ProjectID identifies which tenant or project this call belongs to (for multi-tenant billing).
 	ProjectID string
 
-	// SpanName overrides the default OTel span name ("llm.call").
+	// SpanName overrides the default OTel span name: "llm.call" ("llm.call.stream"
+	// for streams), or, with SemConvGenAI, the GenAI semantic conventions' name,
+	// such as "chat gpt-4o".
 	SpanName string
 
 	// Attributes holds arbitrary key-value metadata attached to the OTel span.

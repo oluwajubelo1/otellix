@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 	"github.com/oluwajubelo1/otellix/providers"
 )
 
@@ -259,7 +260,7 @@ func (c *Config) flagUnpriced(ctx context.Context, span trace.Span) {
 	if _, missing := c.pricing(); !missing {
 		return
 	}
-	span.SetAttributes(attribute.Bool("llm.pricing_missing", true))
+	span.SetAttributes(semconv.Bool("llm.pricing_missing", semconv.PricingMissing, true)...)
 	unpricedCount.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("provider", c.Provider),
 		attribute.String("model", c.Model),

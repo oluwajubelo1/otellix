@@ -20,10 +20,10 @@ import (
 	"io"
 	"net/http"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/oluwajubelo1/otellix"
+	"github.com/oluwajubelo1/otellix/internal/semconv"
 	"github.com/oluwajubelo1/otellix/providers"
 )
 
@@ -150,7 +150,7 @@ func (c *call) Call(ctx context.Context, params providers.CallParams) (providers
 		// Charge an estimate rather than nothing, and flag it.
 		result.InputTokens = inputEstimate(params)
 		result.OutputTokens = outputEstimate(len(text))
-		trace.SpanFromContext(ctx).SetAttributes(attribute.Bool("llm.usage_estimated", true))
+		trace.SpanFromContext(ctx).SetAttributes(semconv.Bool("llm.usage_estimated", semconv.UsageEstimated, true)...)
 	}
 	return result, nil
 }
@@ -398,7 +398,7 @@ func (e *eventSource) dispatch() (providers.StreamEvent, bool) {
 func (e *eventSource) Recv() (providers.StreamEvent, error) {
 	if e.eof {
 		if !e.inputReported || !e.outputReported {
-			e.span.SetAttributes(attribute.Bool("llm.usage_estimated", true))
+			e.span.SetAttributes(semconv.Bool("llm.usage_estimated", semconv.UsageEstimated, true)...)
 		}
 		return providers.StreamEvent{}, io.EOF
 	}

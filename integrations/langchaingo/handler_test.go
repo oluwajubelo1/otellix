@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/oluwajubelo1/otellix"
@@ -137,3 +138,69 @@ func (e *memoryExporter) Shutdown(context.Context) error { return nil }
 
 var _ sdktrace.SpanExporter = (*memoryExporter)(nil)
 var _ = trace.Span(nil)
+
+func TestHandlerRecordsGenAIConventionNames(t *testing.T) {
+	otellix.SetSemanticConventions(otellix.SemConvGenAI)
+	t.Cleanup(func() { otellix.SetSemanticConventions(otellix.SemConvDup) })
+	exporter := &memoryExporter{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	otel.SetTracerProvider(tp)
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	ctx := otellix.ContextWithUser(context.Background(), "user_123")
+	for _, tc := range []struct {
+		name      string
+		opts      []Option
+		wantSpan  string
+		wantModel string // "" if gen_ai.request.model should be left out
+	}{
+		{"model configured", []Option{WithProvider("openai"), WithModel("gpt-4o")}, "chat gpt-4o", "gpt-4o"},
+		{"model unknown", nil, "chat", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exporter.spans = nil
+			h := NewOtellixHandler(tc.opts...)
+			h.HandleLLMGenerateContentEnd(ctx, &llms.ContentResponse{
+				Choices: []*llms.ContentChoice{{
+					GenerationInfo: map[string]any{"PromptTokens": 10, "CompletionTokens": 5},
+				}},
+			})
+
+			if len(exporter.spans) != 1 {
+				t.Fatalf("expected 1 exported span, got %d", len(exporter.spans))
+			}
+			sp := exporter.spans[0]
+			if sp.Name() != tc.wantSpan {
+				t.Errorf("span named %q, want %q", sp.Name(), tc.wantSpan)
+			}
+			got := map[string]string{}
+			for _, kv := range sp.Attributes() {
+				got[string(kv.Key)] = kv.Value.Emit()
+				if strings.HasPrefix(string(kv.Key), "llm.") {
+					t.Errorf("%s recorded, want only the conventions' and otellix.* names", kv.Key)
+				}
+			}
+			if got["gen_ai.request.model"] != tc.wantModel {
+				t.Errorf("gen_ai.request.model = %q, want %q", got["gen_ai.request.model"], tc.wantModel)
+			}
+			for key, want := range map[string]string{
+				"gen_ai.operation.name":      "chat",
+				"gen_ai.usage.input_tokens":  "10",
+				"gen_ai.usage.output_tokens": "5",
+				"user.id":                    "user_123",
+				"otellix.user.id":            "user_123",
+			} {
+				if got[key] != want {
+					t.Errorf("%s = %q, want %q", key, got[key], want)
+				}
+			}
+			if got["otellix.cost.usd"] == "" {
+				t.Error("otellix.cost.usd not recorded")
+			}
+			events := sp.Events()
+			if len(events) != 1 || events[0].Name != "otellix.langchaingo.end" {
+				t.Errorf("span events %v, want one otellix.langchaingo.end", events)
+			}
+		})
+	}
+}
