@@ -218,7 +218,7 @@ Turning off the labels you don't need cuts their series too: see [Metric Labels 
 
 ### Time to first chunk
 
-When your app streams an answer, the user sees nothing until the first piece of it arrives. That wait is often what makes an app feel slow, more than how long the whole answer takes. Otellix records it for every stream that sends text:
+When your app streams an answer, the user sees nothing until the first piece of it arrives. That wait is often what makes an app feel slow, more than how long the whole answer takes. From v1.14.0, Otellix records it for every stream that sends text:
 
 - `gen_ai.client.inference.time_to_first_chunk` is a histogram, in seconds.
 - `gen_ai.response.time_to_first_chunk` is the same time, on the stream's span, so you can find the slow streams themselves.
