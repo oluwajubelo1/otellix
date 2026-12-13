@@ -176,7 +176,7 @@ sum by (otellix_feature_id) (rate(otellix_client_inference_cost_usd_total[5m]))
 
 ### Tokens per call
 
-The token counters tell you how many tokens your app uses in total. They can't tell you how big a single call is. Two histograms can:
+The token counters tell you how many tokens your app uses in total. They can't tell you how big a single call is. From v1.13.0, Otellix records two histograms that can:
 
 - `gen_ai.client.inference.operation.input_tokens` records each call's input tokens, cached tokens included, as on the input counter.
 - `gen_ai.client.inference.operation.output_tokens` records each call's output tokens.
