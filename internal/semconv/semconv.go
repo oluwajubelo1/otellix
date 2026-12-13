@@ -128,6 +128,8 @@ const (
 	MetricUsageOutputTokens     = "gen_ai.client.inference.usage.output_tokens"
 	MetricUsageCacheReadTokens  = "gen_ai.client.inference.usage.cache_read.input_tokens"
 	MetricUsageCacheWriteTokens = "gen_ai.client.inference.usage.cache_write.input_tokens"
+	MetricOperationInputTokens  = "gen_ai.client.inference.operation.input_tokens"
+	MetricOperationOutputTokens = "gen_ai.client.inference.operation.output_tokens"
 
 	// The conventions have no cost metric yet. The currency is in the name
 	// because Prometheus leaves the unit out of the names it exports.
@@ -138,6 +140,10 @@ const (
 // DurationBuckets are the bucket boundaries, in seconds, the conventions give
 // for gen_ai.client.inference.duration.
 var DurationBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
+
+// TokenBuckets are the bucket boundaries, in tokens, the conventions give for
+// gen_ai.client.inference.operation.input_tokens and output_tokens.
+var TokenBuckets = []float64{1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864}
 
 // ModalityFor returns the gen_ai.token.modality value for a modality a
 // provider reports, or ModalityUnknown if it isn't one the conventions name.

@@ -67,6 +67,12 @@ func metricPoints(t *testing.T, name string, key attribute.Key, value string) []
 						points = append(points, metricPoint{attrs: dp.Attributes, value: dp.Sum, count: dp.Count, bounds: dp.Bounds})
 					}
 				}
+			case metricdata.Histogram[int64]:
+				for _, dp := range data.DataPoints {
+					if matches(dp.Attributes) {
+						points = append(points, metricPoint{attrs: dp.Attributes, value: float64(dp.Sum), count: dp.Count, bounds: dp.Bounds})
+					}
+				}
 			}
 		}
 	}
@@ -102,6 +108,8 @@ const (
 	outputTokens  = "gen_ai.client.inference.usage.output_tokens"
 	cacheRead     = "gen_ai.client.inference.usage.cache_read.input_tokens"
 	cacheWrite    = "gen_ai.client.inference.usage.cache_write.input_tokens"
+	callInput     = "gen_ai.client.inference.operation.input_tokens"
+	callOutput    = "gen_ai.client.inference.operation.output_tokens"
 	genaiCost     = "otellix.client.inference.cost.usd"
 	genaiUnpriced = "otellix.client.inference.unpriced"
 )
@@ -164,6 +172,55 @@ func TestDupConventionsRecordBothMetricSets(t *testing.T) {
 	}
 }
 
+func TestPerCallTokenHistograms(t *testing.T) {
+	const feature = "semconv-metrics-per-call"
+	traceForMetrics(t, &providers.MockProvider{ProviderName: "openai", Result: cachedCall}, feature)
+
+	for name, want := range map[string]float64{
+		callInput:  160, // cached tokens included, as on the input counter
+		callOutput: 20,
+	} {
+		point := onePoint(t, name, genaiFeature, feature)
+		if point.count != 1 || point.value != want {
+			t.Errorf("%s: %d calls summing to %v, want 1 call of %v", name, point.count, point.value, want)
+		}
+		if !slices.Equal(point.bounds, []float64{1, 4, 16, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864}) {
+			t.Errorf("%s buckets = %v, want the conventions'", name, point.bounds)
+		}
+		wantLabels(t, name, point.attrs, map[string]string{
+			"gen_ai.operation.name":   "chat",
+			"gen_ai.provider.name":    "openai",
+			"gen_ai.request.model":    "gpt-4o",
+			"gen_ai.response.model":   "gpt-4o",
+			"otellix.user.attributed": "true",
+		})
+		// The conventions leave modality off these histograms, since
+		// percentiles across modalities don't add up.
+		if point.attrs.HasValue("gen_ai.token.modality") || point.attrs.HasValue("error.type") {
+			t.Errorf("%s labels %v, want no gen_ai.token.modality or error.type", name, point.attrs.ToSlice())
+		}
+	}
+}
+
+func TestPerCallTokenHistogramsRecordFailedCalls(t *testing.T) {
+	const feature = "semconv-metrics-per-call-error"
+	readMetrics(t)
+	mock := &providers.MockProvider{ProviderName: "openai", Err: &providers.RateLimitError{Provider: "openai", Err: errors.New("429")}}
+	if _, err := otellix.Trace(context.Background(), mock, providers.CallParams{Model: "gpt-4o"}, otellix.WithFeatureID(feature)); err == nil {
+		t.Fatal("call succeeded, want its error")
+	}
+
+	// A failed call with no usage records 0 tokens, so the histograms count
+	// every call, as the duration does.
+	for _, name := range []string{callInput, callOutput} {
+		point := onePoint(t, name, genaiFeature, feature)
+		if point.count != 1 || point.value != 0 {
+			t.Errorf("%s: %d calls summing to %v, want 1 call of 0", name, point.count, point.value)
+		}
+		wantLabels(t, name, point.attrs, map[string]string{"error.type": "rate_limit"})
+	}
+}
+
 func TestGenAIConventionsRecordOnlyTheirMetrics(t *testing.T) {
 	useSemConv(t, otellix.SemConvGenAI)
 	const feature = "semconv-metrics-gen-ai"
@@ -171,6 +228,8 @@ func TestGenAIConventionsRecordOnlyTheirMetrics(t *testing.T) {
 
 	onePoint(t, inputTokens, genaiFeature, feature)
 	onePoint(t, duration, genaiFeature, feature)
+	onePoint(t, callInput, genaiFeature, feature)
+	onePoint(t, callOutput, genaiFeature, feature)
 	onePoint(t, genaiCost, genaiFeature, feature)
 	for _, name := range []string{"otellix.llm.tokens.input", "otellix.llm.cost.usd", "otellix.llm.latency.ms"} {
 		if points := metricPoints(t, name, "feature_id", feature); len(points) != 0 {
@@ -185,7 +244,7 @@ func TestLegacyConventionsRecordNoGenAIMetrics(t *testing.T) {
 	traceForMetrics(t, &providers.MockProvider{ProviderName: "openai", Result: cachedCall}, feature)
 
 	onePoint(t, "otellix.llm.tokens.input", "feature_id", feature)
-	for _, name := range []string{inputTokens, duration, genaiCost} {
+	for _, name := range []string{inputTokens, duration, callInput, callOutput, genaiCost} {
 		if points := metricPoints(t, name, genaiFeature, feature); len(points) != 0 {
 			t.Errorf("%s recorded, want only Otellix's original metrics", name)
 		}
@@ -271,6 +330,12 @@ func TestStreamRecordsGenAIMetrics(t *testing.T) {
 	if in := onePoint(t, inputTokens, genaiFeature, feature); in.value != 20 {
 		t.Errorf("%s = %v, want 20", inputTokens, in.value)
 	}
+	if in := onePoint(t, callInput, genaiFeature, feature); in.count != 1 || in.value != 20 {
+		t.Errorf("%s: %d calls summing to %v, want 1 call of 20", callInput, in.count, in.value)
+	}
+	if out := onePoint(t, callOutput, genaiFeature, feature); out.count != 1 || out.value != 5 {
+		t.Errorf("%s: %d calls summing to %v, want 1 call of 5", callOutput, out.count, out.value)
+	}
 }
 
 func TestStreamThatFailsToStartRecordsItsDuration(t *testing.T) {
@@ -283,6 +348,11 @@ func TestStreamThatFailsToStartRecordsItsDuration(t *testing.T) {
 
 	d := onePoint(t, duration, genaiFeature, feature)
 	wantLabels(t, duration, d.attrs, map[string]string{"error.type": "_OTHER"})
+	for _, name := range []string{callInput, callOutput} {
+		if point := onePoint(t, name, genaiFeature, feature); point.count != 1 || point.value != 0 {
+			t.Errorf("%s: %d calls summing to %v, want 1 call of 0", name, point.count, point.value)
+		}
+	}
 }
 
 func TestGenAIMetricsFollowSetMetricLabels(t *testing.T) {
