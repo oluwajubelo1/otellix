@@ -94,6 +94,10 @@ stream, err := otellix.TraceStream(ctx, mock, providers.CallParams{Model: "gpt-4
 
 The usage comes with the end of the stream, so the budget is charged for it when the stream ends, and the user's next call is checked against it. Part way, the stream is checked against its tokens alone, each counted as one output token, so a stream from the mock is only cut off part way if what's left of the budget is less than five output tokens' cost.
 
+## Time to First Chunk
+
+How long a user waits before the first words of an answer appear is often what makes a streaming app feel slow. For each stream, Otellix records the time from starting the stream to its first piece of text, on the stream's span as `gen_ai.response.time_to_first_chunk`, and on the `gen_ai.client.inference.time_to_first_chunk` histogram, in seconds. Events with only usage, such as the one Anthropic sends as a stream starts, don't count. It's recorded in the default and GenAI modes of Otellix's [semantic conventions](semantic-conventions.md#time-to-first-chunk), which explains what it measures and its limits.
+
 ## Performance Considerations
 
 *   **Zero-Dependency Parsing**: Our **Ollama** provider uses a raw HTTP NDJSON parser instead of a heavy SDK, making it extremely fast for local development and edge deployments.

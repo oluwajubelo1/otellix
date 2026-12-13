@@ -43,6 +43,10 @@ type Stream struct {
 	costUSD          float64
 	start            time.Time
 
+	// firstChunk is set once the stream has sent its first chunk: an event
+	// with a token.
+	firstChunk bool
+
 	// err is the error the stream ended with, other than io.EOF.
 	err    error
 	closed bool
@@ -156,6 +160,9 @@ func holdsOf(r *Reservation) []*Reservation {
 // that check.
 func (s *Stream) Recv() (providers.StreamEvent, error) {
 	evt, err := s.base.Recv()
+	if evt.Token != "" && !s.firstChunk && !s.closed {
+		s.recordFirstChunk()
+	}
 	if err != nil {
 		// A provider may send the stream's final usage with io.EOF, as an
 		// io.Reader returns its last bytes, or with an error. The stream
@@ -197,6 +204,21 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 	}
 
 	return evt, nil
+}
+
+// recordFirstChunk records the time from the start of the stream to its
+// first chunk, as it arrives and before the caller sees it, on the span and
+// the conventions' metric. The conventions count an event as a chunk when
+// it brings new output, so events with only usage, as some providers send
+// first, don't count. Otellix's streams carry text, so the first chunk is
+// the first token.
+func (s *Stream) recordFirstChunk() {
+	s.firstChunk = true
+	elapsed := time.Since(s.start)
+	if semconv.Current().EmitsGenAI() {
+		s.span.SetAttributes(attribute.Float64(semconv.ResponseTimeToFirstChunk, elapsed.Seconds()))
+	}
+	recordTimeToFirstChunk(s.ctx, s.cfg, elapsed)
 }
 
 // count adds evt's tokens to the stream's, and works out the stream's cost
