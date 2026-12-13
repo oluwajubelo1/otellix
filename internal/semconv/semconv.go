@@ -110,7 +110,44 @@ const (
 	// ErrorTypeOther is the conventions' value of ErrorType for errors of no
 	// known class.
 	ErrorTypeOther = "_OTHER"
+
+	// TokenModality labels the token metrics with the modality of the tokens
+	// counted. ModalityText and ModalityUnknown are values of it.
+	TokenModality   = "gen_ai.token.modality"
+	ModalityText    = "text"
+	ModalityImage   = "image"
+	ModalityAudio   = "audio"
+	ModalityUnknown = "unknown"
 )
+
+// Metric names from the GenAI conventions, and Otellix's own metrics with the
+// conventions' labels, for what the conventions don't cover.
+const (
+	MetricInferenceDuration     = "gen_ai.client.inference.duration"
+	MetricUsageInputTokens      = "gen_ai.client.inference.usage.input_tokens"
+	MetricUsageOutputTokens     = "gen_ai.client.inference.usage.output_tokens"
+	MetricUsageCacheReadTokens  = "gen_ai.client.inference.usage.cache_read.input_tokens"
+	MetricUsageCacheWriteTokens = "gen_ai.client.inference.usage.cache_write.input_tokens"
+
+	// The conventions have no cost metric yet. The currency is in the name
+	// because Prometheus leaves the unit out of the names it exports.
+	MetricCostUSD  = "otellix.client.inference.cost.usd"
+	MetricUnpriced = "otellix.client.inference.unpriced"
+)
+
+// DurationBuckets are the bucket boundaries, in seconds, the conventions give
+// for gen_ai.client.inference.duration.
+var DurationBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
+
+// ModalityFor returns the gen_ai.token.modality value for a modality a
+// provider reports, or ModalityUnknown if it isn't one the conventions name.
+func ModalityFor(reported string) string {
+	switch reported {
+	case ModalityText, ModalityImage, ModalityAudio:
+		return reported
+	}
+	return ModalityUnknown
+}
 
 // Otellix's own names, for what the GenAI conventions don't cover.
 const (

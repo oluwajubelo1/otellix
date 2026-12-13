@@ -48,6 +48,10 @@ func New(ctx context.Context, apiKey string, opts ...Option) (*Provider, error) 
 // Name returns the provider identifier.
 func (p *Provider) Name() string { return "gemini" }
 
+// TokenModality reports that every token the provider counts is text: it
+// sends messages as text and returns the text of the response.
+func (p *Provider) TokenModality() string { return "text" }
+
 // Call sends a request to the Gemini API and returns a standardised CallResult.
 func (p *Provider) Call(ctx context.Context, params providers.CallParams) (providers.CallResult, error) {
 	model := params.Model

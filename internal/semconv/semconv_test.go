@@ -177,3 +177,19 @@ func keys(attrs []attribute.KeyValue) []string {
 	}
 	return names
 }
+
+func TestModalityFor(t *testing.T) {
+	for reported, want := range map[string]string{
+		"text":    ModalityText,
+		"image":   ModalityImage,
+		"audio":   ModalityAudio,
+		"unknown": ModalityUnknown,
+		"video":   ModalityUnknown,
+		"Text":    ModalityUnknown,
+		"":        ModalityUnknown,
+	} {
+		if got := ModalityFor(reported); got != want {
+			t.Errorf("ModalityFor(%q) = %q, want %q", reported, got, want)
+		}
+	}
+}

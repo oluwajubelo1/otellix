@@ -3,7 +3,7 @@
 OpenTelemetry has a standard set of names for telemetry about calls to generative AI models: the [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai). This guide explains:
 
 - what they are;
-- which names Otellix records on its spans;
+- which names Otellix records on its spans and metrics;
 - how to choose between Otellix's original `llm.*` names and the standard ones;
 - how to move your dashboards from one to the other.
 
@@ -11,7 +11,7 @@ Related guides:
 
 - [Architecture](architecture.md): how Otellix's spans and metrics are exported.
 - [Cost Attribution](attribution.md): where the user and project IDs on a span come from.
-- [Metric Labels & Cardinality](metric-labels.md): the labels on Otellix's metrics, which this setting doesn't change.
+- [Metric Labels & Cardinality](metric-labels.md): the labels on Otellix's metrics, and which of them you can turn off.
 
 ---
 
@@ -23,11 +23,11 @@ Any library can choose its own attribute names. Otellix started out with names s
 
 **Semantic conventions** are names that OpenTelemetry has agreed on, so that tools can understand spans from any library. For calls to AI models, the GenAI conventions name the model `gen_ai.request.model`, and the input tokens `gen_ai.usage.input_tokens`.
 
-When Otellix records these names, a dashboard or tool built for the GenAI conventions can read Otellix's spans without a mapping from `llm.*` names.
+The conventions name metrics too, such as `gen_ai.client.inference.duration` for how long calls take. When Otellix records these names, a dashboard or tool built for the GenAI conventions can read Otellix's spans and metrics without a mapping from Otellix's own names.
 
 ## Quick start
 
-You don't have to do anything. By default Otellix records **both** its original names and the conventions' names on every span, so dashboards built on either keep working.
+You don't have to do anything. By default Otellix records **both** its original names and the conventions' names, on every span and as two sets of metrics, so dashboards built on either keep working.
 
 To record only one set of names, call `SetSemanticConventions` once, when your application starts:
 
@@ -48,7 +48,7 @@ OTELLIX_SEMCONV=gen_ai ./your-app
 
 ## The three modes
 
-| Mode | In Go | `OTELLIX_SEMCONV` | What spans record | Span names |
+| Mode | In Go | `OTELLIX_SEMCONV` | What spans and metrics record | Span names |
 | --- | --- | --- | --- | --- |
 | Both (the default) | `otellix.SemConvDup` | `dup` | Otellix's original `llm.*` names **and** the GenAI conventions' names | `llm.call`, `llm.call.stream` |
 | GenAI conventions only | `otellix.SemConvGenAI` | `gen_ai` | The conventions' `gen_ai.*` names, with `otellix.*` names for what the conventions don't cover, such as cost | `chat gpt-4o`, as the conventions name them |
@@ -56,12 +56,11 @@ OTELLIX_SEMCONV=gen_ai ./your-app
 
 Some points to note:
 
-- **Both** is the default so that upgrading Otellix breaks nothing. Your spans get more attributes, and nothing is taken away.
+- **Both** is the default so that upgrading Otellix breaks nothing. Your spans get more attributes, you get a second set of metrics, and nothing is taken away. The price is more metric series: see [What metrics record](#what-metrics-record).
 - **Span names change only in GenAI mode.** In the other modes, a filter such as `name = "llm.call"` keeps working.
-- `SetSemanticConventions` takes precedence over `OTELLIX_SEMCONV`. Otellix reads the variable once, the first time it records a span.
+- `SetSemanticConventions` takes precedence over `OTELLIX_SEMCONV`. Otellix reads the variable once, the first time it records a call.
 - The variable's value can be in any case, and spaces around it are ignored. Otellix reports an unknown value, such as `genai`, through the [OpenTelemetry error handler](https://pkg.go.dev/go.opentelemetry.io/otel#SetErrorHandler) and records both sets of names. If you pass an unknown value to `SetSemanticConventions`, Otellix reports it the same way and keeps the mode it had.
-- The setting applies to all of Otellix's spans: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin and Echo middleware](middleware.md) set on request spans.
-- **Metrics don't change.** Otellix's metrics, such as `otellix.llm.cost.usd`, keep their names and labels in every mode.
+- The setting applies to all of Otellix's spans and metrics: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin and Echo middleware](middleware.md) set on request spans.
 
 ## What a span records
 
@@ -123,6 +122,72 @@ The conventions name some providers differently from Otellix. Providers the conv
 | `grok` | `x_ai` |
 | any other, e.g. `deepseek` | the same, e.g. `deepseek` |
 
+## What metrics record
+
+Otellix's metrics count calls, tokens, cost and time, for dashboards and alerts. In the default mode it records two sets: its original `otellix.llm.*` metrics with their original labels, and the GenAI conventions' metrics with the conventions' labels. GenAI mode records only the second set, and legacy mode only the first.
+
+### Metric names
+
+| Original metric | GenAI conventions metric | Notes |
+| --- | --- | --- |
+| `otellix.llm.tokens.input` | `gen_ai.client.inference.usage.input_tokens` | **Includes cached tokens**, as on spans. |
+| `otellix.llm.tokens.output` | `gen_ai.client.inference.usage.output_tokens` | |
+| `otellix.llm.tokens.cache_read` | `gen_ai.client.inference.usage.cache_read.input_tokens` | |
+| `otellix.llm.tokens.cache_write` | `gen_ai.client.inference.usage.cache_write.input_tokens` | |
+| `otellix.llm.latency.ms`, in milliseconds | `gen_ai.client.inference.duration`, in **seconds** | Uses the conventions' buckets, from 0.01 to 81.92 seconds. Includes failed calls, labelled with `error.type`. |
+| `otellix.llm.errors.total` | *(none)* | Count failed calls from `gen_ai.client.inference.duration`, by its `error.type` label. |
+| `otellix.llm.cost.usd` | `otellix.client.inference.cost.usd` | The conventions don't cover cost yet: see [Cost](#cost). |
+| `otellix.llm.calls.unpriced` | `otellix.client.inference.unpriced` | See [Unpriced Models](unpriced-models.md). |
+
+The `otellix.client.inference.*` metrics are Otellix's own, but they have the conventions' labels, so you can put cost next to token usage in one query.
+
+### Labels
+
+| Original label | GenAI conventions label | Notes |
+| --- | --- | --- |
+| `provider` | `gen_ai.provider.name` | With the conventions' [provider names](#provider-names), e.g. `gcp.gemini`. |
+| `model` | `gen_ai.request.model` | |
+| | `gen_ai.operation.name` | New. `chat`, or `generate_content` for Gemini. |
+| | `gen_ai.response.model` | New. The model the provider says answered. Not on streams. |
+| `error_type` | `error.type` | On `gen_ai.client.inference.duration`, for failed calls: `rate_limit`, `timeout`, or `_OTHER` for any other error. The original label said `unknown` instead of `_OTHER`. |
+| | `gen_ai.token.modality` | New, on the token metrics: see [Token modality](#token-modality). |
+| `user_attributed` | `otellix.user.attributed` | Whether the call had a user ID. |
+| `feature_id` | `otellix.feature.id` | Can be turned off, as before: see [Metric Labels & Cardinality](metric-labels.md). |
+| `user_id` | `otellix.user.id` | Can be turned off. |
+| `project_id` | `otellix.project.id` | Can be turned off. |
+
+In Prometheus, the dots in names become underscores, and counters get a `_total` suffix. For example:
+
+```promql
+sum by (gen_ai_request_model) (rate(gen_ai_client_inference_usage_input_tokens_total[5m]))
+histogram_quantile(0.95, sum by (le) (rate(gen_ai_client_inference_duration_seconds_bucket[5m])))
+sum by (otellix_feature_id) (rate(otellix_client_inference_cost_usd_total[5m]))
+```
+
+### How the new metrics differ
+
+- **Token counts of 0 aren't recorded,** as the conventions ask. So there's no cache-read series for a model until one of its calls reads the cache.
+- **Empty labels are left out.** A call with no feature has no `otellix.feature.id` label, where the original metrics recorded `feature_id=""`.
+- **Failed calls are counted.** A failed call is recorded on `gen_ai.client.inference.duration` with its `error.type`, including a stream that fails to start, which the original metrics didn't count. Any tokens a failed call reported, such as those of a stream that failed partway, are counted too.
+- **Two sets of metrics means more series.** In the default mode, Otellix sends about twice as many metric series as before. If your metrics backend bills by series, switch to GenAI mode once you've moved your dashboards.
+
+### Token modality
+
+The conventions label token counts with their modality: `text`, `image`, `audio`, or `unknown` when it can't be known.
+
+- Otellix's built-in providers (Anthropic, OpenAI, Gemini and Ollama) send and receive only text, so their tokens are `text`.
+- The [SDK middleware](sdk-middleware.md) can't tell, because your SDK requests can include images or audio, so its tokens are `unknown`.
+- A provider you write yourself is `unknown`, unless it implements `providers.ModalityReporter`:
+
+```go
+// TokenModality tells Otellix that every token this provider counts is text.
+func (p *MyProvider) TokenModality() string { return "text" }
+```
+
+### A Grafana dashboard
+
+The [Docker demo stack](../examples/docker-compose) has two Grafana dashboards. "Otellix LLM Observability" is built on the original metrics. "Otellix LLM Observability (GenAI conventions)", in [`otellix-genai.json`](../examples/docker-compose/dashboards/otellix-genai.json), shows the same panels built on the new metrics, plus the cached share of input tokens and calls to unpriced models. Import it into your own Grafana to start from the new names.
+
 ## Input tokens include cached tokens
 
 This is the one change that can make the numbers on a dashboard move.
@@ -140,7 +205,7 @@ Take a call that sent 160 tokens: 100 new ones, 50 read from the prompt cache an
 | `gen_ai.usage.cache_read.input_tokens` | 50 |
 | `gen_ai.usage.cache_write.input_tokens` | 10 |
 
-So if a panel switches from `llm.input_tokens` to `gen_ai.usage.input_tokens`, it shows more input tokens for calls that use the cache. Nothing costs more: the cost is worked out as it always was.
+So if a panel switches from `llm.input_tokens` to `gen_ai.usage.input_tokens`, or from the `otellix.llm.tokens.input` metric to `gen_ai.client.inference.usage.input_tokens`, it shows more input tokens for calls that use the cache. Nothing costs more: the cost is worked out as it always was.
 
 To get Otellix's original count from the conventions' names, subtract the cached tokens:
 
@@ -150,13 +215,13 @@ gen_ai.usage.input_tokens - gen_ai.usage.cache_read.input_tokens - gen_ai.usage.
 
 ## Cost
 
-The GenAI conventions don't have an attribute for cost yet. OpenTelemetry is discussing one in [open-telemetry/semantic-conventions-genai#443](https://github.com/open-telemetry/semantic-conventions-genai/pull/443). Until a name is agreed, Otellix records cost as `otellix.cost.usd`, in US dollars, worked out from its [pricing table](providers.md).
+The GenAI conventions don't have an attribute for cost yet. OpenTelemetry is discussing one in [open-telemetry/semantic-conventions-genai#443](https://github.com/open-telemetry/semantic-conventions-genai/pull/443). Until a name is agreed, Otellix records cost as `otellix.cost.usd` on spans, and on the `otellix.client.inference.cost.usd` metric, in US dollars, worked out from its [pricing table](providers.md).
 
 ## Moving from `llm.*` to `gen_ai.*`
 
 You can move at your own pace, because the default mode records both sets of names.
 
-**1. Upgrade Otellix.** Spans now have both sets of names. Nothing you built on `llm.*` breaks.
+**1. Upgrade Otellix.** Spans now have both sets of names, and both sets of metrics are recorded. Nothing you built on the original names breaks.
 
 **2. Update your dashboards, queries and alerts** to the new names, using the [table above](#a-calls-span). For example, in Grafana Tempo's TraceQL:
 
@@ -167,7 +232,16 @@ You can move at your own pace, because the default mode records both sets of nam
 | `{ span.llm.user_id = "ada" }` | `{ span.user.id = "ada" }` |
 | `{ name = "llm.call" }` | `{ span.gen_ai.operation.name != nil }` |
 
-Remember that `gen_ai.usage.input_tokens` [includes cached tokens](#input-tokens-include-cached-tokens), and that Gemini's provider name is `gcp.gemini`.
+In Prometheus's PromQL:
+
+| Before | After |
+| --- | --- |
+| `sum by (feature_id) (rate(otellix_llm_cost_usd_total[5m]))` | `sum by (otellix_feature_id) (rate(otellix_client_inference_cost_usd_total[5m]))` |
+| `sum by (model) (otellix_llm_tokens_output_total)` | `sum by (gen_ai_request_model) (gen_ai_client_inference_usage_output_tokens_total)` |
+| `histogram_quantile(0.95, sum by (le, model) (rate(otellix_llm_latency_ms_milliseconds_bucket[5m])))` | `histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_client_inference_duration_seconds_bucket[5m])))`, in seconds |
+| `sum by (provider) (rate(otellix_llm_errors_total_total[5m]))` | `sum by (gen_ai_provider_name) (rate(gen_ai_client_inference_duration_seconds_count{error_type!=""}[5m]))` |
+
+Remember that the conventions' input tokens [include cached tokens](#input-tokens-include-cached-tokens), that durations are in seconds, and that Gemini's provider name is `gcp.gemini`.
 
 **3. Switch to GenAI mode** when nothing reads the `llm.*` names any more:
 
@@ -175,9 +249,9 @@ Remember that `gen_ai.usage.input_tokens` [includes cached tokens](#input-tokens
 otellix.SetSemanticConventions(otellix.SemConvGenAI)
 ```
 
-Spans get smaller, and are named as the conventions name them, such as `chat gpt-4o`.
+Spans get smaller, and are named as the conventions name them, such as `chat gpt-4o`. Otellix stops recording its original metrics, so you have half as many series.
 
-**To go back**, set `otellix.SemConvDup` or `OTELLIX_SEMCONV=dup`. Nothing is lost by changing modes: only spans recorded from then on are affected.
+**To go back**, set `otellix.SemConvDup` or `OTELLIX_SEMCONV=dup`. Nothing already recorded changes: only spans and metrics recorded from then on are affected.
 
 ## Choosing your own span names
 
@@ -197,8 +271,14 @@ The conventions are still marked as in development, so OpenTelemetry may rename 
 
 ## Common questions
 
-**My spans have both `llm.provider` and `gen_ai.provider.name`. Is that a bug?**
+**My spans have both `llm.provider` and `gen_ai.provider.name`, and every metric has a twin. Is that a bug?**
 No, that's the default mode. Choose `SemConvGenAI` or `SemConvLegacy` to record one set.
+
+**There's no cache-read token series for my model.**
+The conventions' token metrics don't record counts of 0, so the series appears once a call reads the cache.
+
+**Why is `gen_ai.token.modality` `unknown`?**
+The tokens came through the SDK middleware or a provider of your own. See [Token modality](#token-modality).
 
 **My input token panel went up after I switched names.**
 `gen_ai.usage.input_tokens` includes cached tokens. See [Input tokens include cached tokens](#input-tokens-include-cached-tokens).

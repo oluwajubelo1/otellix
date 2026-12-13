@@ -57,6 +57,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	if cfg.Provider == "" {
 		cfg.Provider = provider.Name()
 	}
+	cfg.tokenModality = tokenModality(provider)
 	if cfg.Model == "" {
 		cfg.Model = params.Model
 	}
@@ -119,6 +120,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(callErrorAttributes(err)...)
+		recordGenAIMetrics(ctx, cfg, providers.CallResult{}, "", time.Since(start), err, 0)
 		span.End()
 		reservation.Release(ctx)
 		return nil, err
@@ -264,7 +266,8 @@ func (s *Stream) Close() error {
 	s.closed = true
 
 	err := s.base.Close()
-	latencyMs := float64(time.Since(s.start).Milliseconds())
+	elapsed := time.Since(s.start)
+	latencyMs := float64(elapsed.Milliseconds())
 
 	// Finalize OTel Span
 	if s.err != nil {
@@ -274,21 +277,24 @@ func (s *Stream) Close() error {
 		s.span.SetStatus(codes.Ok, "")
 	}
 	// Streams don't report which model answered.
-	s.span.SetAttributes(callUsageAttributes(providers.CallResult{
+	usage := providers.CallResult{
 		InputTokens:      s.inputTokens,
 		OutputTokens:     s.outputTokens,
 		CacheReadTokens:  s.cacheReadTokens,
 		CacheWriteTokens: s.cacheWriteTokens,
-	}, "", latencyMs, s.costUSD)...)
+	}
+	s.span.SetAttributes(callUsageAttributes(usage, "", latencyMs, s.costUSD)...)
 
-	metricAttrs := metricAttributes(s.cfg)
-
-	inputTokensCount.Add(s.ctx, s.inputTokens, metricAttrs)
-	outputTokensCount.Add(s.ctx, s.outputTokens, metricAttrs)
-	cacheReadCount.Add(s.ctx, s.cacheReadTokens, metricAttrs)
-	cacheWriteCount.Add(s.ctx, s.cacheWriteTokens, metricAttrs)
-	costCounter.Add(s.ctx, s.costUSD, metricAttrs)
-	latencyHist.Record(s.ctx, latencyMs, metricAttrs)
+	if semconv.Current().EmitsLegacy() {
+		metricAttrs := metricAttributes(s.cfg)
+		inputTokensCount.Add(s.ctx, s.inputTokens, metricAttrs)
+		outputTokensCount.Add(s.ctx, s.outputTokens, metricAttrs)
+		cacheReadCount.Add(s.ctx, s.cacheReadTokens, metricAttrs)
+		cacheWriteCount.Add(s.ctx, s.cacheWriteTokens, metricAttrs)
+		costCounter.Add(s.ctx, s.costUSD, metricAttrs)
+		latencyHist.Record(s.ctx, latencyMs, metricAttrs)
+	}
+	recordGenAIMetrics(s.ctx, s.cfg, usage, "", elapsed, s.err, s.costUSD)
 
 	// Record the call for GetBreakdown and GetForecast, as Trace does, so
 	// streamed spend isn't missing from them.

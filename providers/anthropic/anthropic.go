@@ -30,6 +30,10 @@ func New(opts ...option.RequestOption) *Provider {
 // Name returns the provider identifier.
 func (p *Provider) Name() string { return "anthropic" }
 
+// TokenModality reports that every token the provider counts is text: it
+// sends messages as text and returns the text of the response.
+func (p *Provider) TokenModality() string { return "text" }
+
 // Call sends a message to the Anthropic API and returns a standardised CallResult.
 func (p *Provider) Call(ctx context.Context, params providers.CallParams) (providers.CallResult, error) {
 	model := params.Model

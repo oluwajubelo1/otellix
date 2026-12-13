@@ -51,6 +51,10 @@ func New(opts ...Option) *Provider {
 // Name returns the provider identifier.
 func (p *Provider) Name() string { return "ollama" }
 
+// TokenModality reports that every token the provider counts is text: it
+// sends messages as text and returns the text of the response.
+func (p *Provider) TokenModality() string { return "text" }
+
 // ollamaRequest is the request body for Ollama's /api/chat endpoint.
 type ollamaRequest struct {
 	Model    string          `json:"model"`

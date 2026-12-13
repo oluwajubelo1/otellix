@@ -148,6 +148,10 @@ type Config struct {
 	// came from ContextWithUnverifiedUser or ContextWithUnverifiedProject.
 	userUnverified    bool
 	projectUnverified bool
+
+	// tokenModality is the gen_ai.token.modality of the call's tokens, from
+	// the provider: see providers.ModalityReporter.
+	tokenModality string
 }
 
 // Option is a functional option for configuring a traced LLM call.

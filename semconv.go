@@ -9,25 +9,28 @@ import (
 	"github.com/oluwajubelo1/otellix/providers"
 )
 
-// SemanticConventions selects the names Otellix records on spans. See
-// SetSemanticConventions.
+// SemanticConventions selects the names Otellix records on spans and
+// metrics. See SetSemanticConventions.
 type SemanticConventions string
 
 const (
-	// SemConvLegacy records only Otellix's original llm.* attribute names,
-	// as Otellix did before v1.12.0.
+	// SemConvLegacy records only Otellix's original llm.* attribute names and
+	// otellix.llm.* metrics, as Otellix did before v1.12.0.
 	SemConvLegacy SemanticConventions = SemanticConventions(semconv.Legacy)
 
 	// SemConvDup records both the original names and the names of the
-	// OpenTelemetry GenAI semantic conventions. It is the default, so
-	// dashboards and queries built on the original names keep working while
-	// you move to the new ones.
+	// OpenTelemetry GenAI semantic conventions, on spans and as two sets of
+	// metrics. It is the default, so dashboards and queries built on the
+	// original names keep working while you move to the new ones.
 	SemConvDup SemanticConventions = SemanticConventions(semconv.Dup)
 
 	// SemConvGenAI records only the GenAI semantic conventions' names, such
 	// as gen_ai.provider.name and gen_ai.usage.input_tokens, with otellix.*
 	// names for what the conventions don't cover, such as cost and budgets.
-	// Spans are named as the conventions name them, such as "chat gpt-4o".
+	// Spans are named as the conventions name them, such as "chat gpt-4o",
+	// and the metrics are the conventions' gen_ai.client.inference.*
+	// metrics, with Otellix's otellix.client.inference.* metrics for cost
+	// and unpriced calls.
 	SemConvGenAI SemanticConventions = SemanticConventions(semconv.GenAI)
 )
 
@@ -37,8 +40,8 @@ const (
 // names can change between versions.
 const GenAISemConvVersion = semconv.Version
 
-// SetSemanticConventions chooses the names Otellix records on spans, for
-// every call from then on. Without it, the OTELLIX_SEMCONV environment
+// SetSemanticConventions chooses the names Otellix records on spans and
+// metrics, for every call from then on. Without it, the OTELLIX_SEMCONV environment
 // variable chooses ("legacy", "dup" or "gen_ai"), and without that, Otellix
 // records both sets of names (SemConvDup).
 //

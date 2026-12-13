@@ -71,6 +71,8 @@ func initMetrics() {
 			metric.WithDescription("Calls to models with no pricing, whose cost counts as $0 unless BudgetConfig.UnpricedModelPrice is set"),
 			metric.WithUnit("{call}"),
 		)
+
+		initGenAIMetrics(meter)
 	})
 }
 
@@ -93,6 +95,7 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 	if cfg.Provider == "" {
 		cfg.Provider = provider.Name()
 	}
+	cfg.tokenModality = tokenModality(provider)
 	// Fill in model from params if not set via options.
 	if cfg.Model == "" {
 		cfg.Model = params.Model
@@ -226,29 +229,30 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 
 	start := time.Now()
 	result, err := provider.Call(ctx, params)
-	latencyMs := float64(time.Since(start).Milliseconds())
-
-	// Metric labels shared by all instruments.
-	metricAttrs := metricAttributes(cfg)
+	elapsed := time.Since(start)
+	latencyMs := float64(elapsed.Milliseconds())
+	legacyMetrics := semconv.Current().EmitsLegacy()
 
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(callErrorAttributes(err)...)
 
-		errType := "unknown"
-		switch err.(type) {
-		case *providers.RateLimitError:
-			errType = "rate_limit"
-		case *providers.TimeoutError:
-			errType = "timeout"
+		if legacyMetrics {
+			errType := "unknown"
+			switch err.(type) {
+			case *providers.RateLimitError:
+				errType = "rate_limit"
+			case *providers.TimeoutError:
+				errType = "timeout"
+			}
+			errorsCount.Add(ctx, 1, metric.WithAttributes(
+				attribute.String("provider", cfg.Provider),
+				attribute.String("model", cfg.Model),
+				attribute.String("error_type", errType),
+			))
+			latencyHist.Record(ctx, latencyMs, metricAttributes(cfg))
 		}
-		errorsCount.Add(ctx, 1, metric.WithAttributes(
-			attribute.String("provider", cfg.Provider),
-			attribute.String("model", cfg.Model),
-			attribute.String("error_type", errType),
-		))
-
-		latencyHist.Record(ctx, latencyMs, metricAttrs)
+		recordGenAIMetrics(ctx, cfg, result, result.Model, elapsed, err, 0)
 		return result, err
 	}
 
@@ -257,12 +261,16 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 	costUSD := pricing.cost(result)
 	span.SetAttributes(callUsageAttributes(result, result.Model, latencyMs, costUSD)...)
 
-	inputTokensCount.Add(ctx, result.InputTokens, metricAttrs)
-	outputTokensCount.Add(ctx, result.OutputTokens, metricAttrs)
-	cacheReadCount.Add(ctx, result.CacheReadTokens, metricAttrs)
-	cacheWriteCount.Add(ctx, result.CacheWriteTokens, metricAttrs)
-	costCounter.Add(ctx, costUSD, metricAttrs)
-	latencyHist.Record(ctx, latencyMs, metricAttrs)
+	if legacyMetrics {
+		metricAttrs := metricAttributes(cfg)
+		inputTokensCount.Add(ctx, result.InputTokens, metricAttrs)
+		outputTokensCount.Add(ctx, result.OutputTokens, metricAttrs)
+		cacheReadCount.Add(ctx, result.CacheReadTokens, metricAttrs)
+		cacheWriteCount.Add(ctx, result.CacheWriteTokens, metricAttrs)
+		costCounter.Add(ctx, costUSD, metricAttrs)
+		latencyHist.Record(ctx, latencyMs, metricAttrs)
+	}
+	recordGenAIMetrics(ctx, cfg, result, result.Model, elapsed, nil, costUSD)
 
 	// Hook 3: Cache result in dedup store + record to analytics tracker.
 	if cacheKey != "" {
