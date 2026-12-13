@@ -60,7 +60,7 @@ Some points to note:
 - **Span names change only in GenAI mode.** In the other modes, a filter such as `name = "llm.call"` keeps working.
 - `SetSemanticConventions` takes precedence over `OTELLIX_SEMCONV`. Otellix reads the variable once, the first time it records a call.
 - The variable's value can be in any case, and spaces around it are ignored. Otellix reports an unknown value, such as `genai`, through the [OpenTelemetry error handler](https://pkg.go.dev/go.opentelemetry.io/otel#SetErrorHandler) and records both sets of names. If you pass an unknown value to `SetSemanticConventions`, Otellix reports it the same way and keeps the mode it had.
-- The setting applies to all of Otellix's spans and metrics: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin and Echo middleware](middleware.md) set on request spans.
+- The setting applies to all of Otellix's spans and metrics: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin, Echo and Fiber middleware](middleware.md#what-gets-recorded-on-the-request-span) set on request spans.
 
 ## What a span records
 
@@ -290,4 +290,4 @@ You're in GenAI mode. Use `WithSpanName` to name spans yourself, or the default 
 Providers' streams don't tell Otellix which model answered, so it isn't recorded.
 
 **Do the Laravel Go and Fiber packages record the new names?**
-Yes, once your app uses Otellix v1.12.0 or later. From v0.6.0, the Laravel Go package requires it, so updating the package brings it in, and you can set `OTELLIX_SEMCONV` in your `.env`: see [The OpenTelemetry GenAI names](laravel-go.md#the-opentelemetry-genai-names). The Fiber middleware requires an earlier version, so with it, run `go get github.com/oluwajubelo1/otellix@v1.12.0` in your app.
+Yes, once your app uses Otellix v1.12.0 or later. The Laravel Go package requires it from v0.6.0, and the Fiber middleware from v0.3.0, so updating either package brings it in. With Laravel Go, you can set `OTELLIX_SEMCONV` in your `.env`: see [The OpenTelemetry GenAI names](laravel-go.md#the-opentelemetry-genai-names). With Fiber v0.2.0, run `go get github.com/oluwajubelo1/otellix@v1.12.0` in your app. The Fiber middleware records the user and project on its request span under the new names too: see [What gets recorded on the request span](middleware.md#what-gets-recorded-on-the-request-span).

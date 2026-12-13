@@ -230,6 +230,89 @@ func TestMiddlewareSpan(t *testing.T) {
 	}
 }
 
+// TestMiddlewareRecordsTheConventionsNames checks the names the request span
+// records the identity under, and the LLM span its call under, in each mode
+// of Otellix's semantic conventions.
+func TestMiddlewareRecordsTheConventionsNames(t *testing.T) {
+	for _, tc := range []struct {
+		conventions otellix.SemanticConventions
+		request     map[string]string // on the request span
+		call        map[string]string // on the LLM span
+		absent      []string          // from both
+	}{
+		{otellix.SemConvLegacy,
+			map[string]string{"llm.user_id": "ada", "llm.user_verified": "true", "llm.project_id": "acme", "llm.project_verified": "true"},
+			map[string]string{"llm.provider": "openai"},
+			[]string{"user.id", "otellix.user.id", "otellix.project.id", "gen_ai.provider.name"}},
+		{otellix.SemConvDup,
+			map[string]string{"llm.user_id": "ada", "user.id": "ada", "otellix.user.id": "ada", "otellix.user.verified": "true", "llm.project_id": "acme", "otellix.project.id": "acme"},
+			map[string]string{"llm.provider": "openai", "gen_ai.provider.name": "openai", "gen_ai.operation.name": "chat"},
+			nil},
+		{otellix.SemConvGenAI,
+			map[string]string{"user.id": "ada", "otellix.user.id": "ada", "otellix.user.verified": "true", "otellix.project.id": "acme", "otellix.project.verified": "true"},
+			map[string]string{"gen_ai.provider.name": "openai", "gen_ai.operation.name": "chat"},
+			[]string{"llm.user_id", "llm.project_id", "llm.provider"}},
+	} {
+		t.Run(string(tc.conventions), func(t *testing.T) {
+			otellix.SetSemanticConventions(tc.conventions)
+			t.Cleanup(func() { otellix.SetSemanticConventions(otellix.SemConvDup) })
+			recorder := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			prev := otel.GetTracerProvider()
+			otel.SetTracerProvider(tp)
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prev)
+				_ = tp.Shutdown(context.Background())
+			})
+
+			app := fiber.New()
+			app.Use(func(c fiber.Ctx) error {
+				c.Locals("user_id", "ada")
+				c.Locals("project_id", "acme")
+				return c.Next()
+			})
+			app.Use(Middleware(WithUserFromContext("user_id"), WithProjectFromContext("project_id")))
+			app.Post("/generate", func(c fiber.Ctx) error {
+				mock := &providers.MockProvider{ProviderName: "openai"}
+				_, err := otellix.Trace(c.Context(), mock, providers.CallParams{Model: "gpt-4o"})
+				return err
+			})
+			if _, err := app.Test(httptest.NewRequest(http.MethodPost, "/generate", nil)); err != nil {
+				t.Fatalf("request: %v", err)
+			}
+
+			ended := recorder.Ended()
+			if len(ended) != 2 {
+				t.Fatalf("got %d spans, want the LLM call's and the request's", len(ended))
+			}
+			spans := map[string]map[string]string{}
+			for _, span := range ended {
+				kind := "call"
+				if span.Name() == "http.request" {
+					kind = "request"
+				}
+				attrs := map[string]string{}
+				for _, kv := range span.Attributes() {
+					attrs[string(kv.Key)] = kv.Value.Emit()
+				}
+				spans[kind] = attrs
+			}
+			for kind, want := range map[string]map[string]string{"request": tc.request, "call": tc.call} {
+				for key, value := range want {
+					if spans[kind][key] != value {
+						t.Errorf("%s span: %s = %q, want %q", kind, key, spans[kind][key], value)
+					}
+				}
+				for _, key := range tc.absent {
+					if _, ok := spans[kind][key]; ok {
+						t.Errorf("%s span: %s recorded, want it left out", kind, key)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestMiddlewareJoinsTheAppsProvider checks that when an earlier middleware
 // starts a span from a provider of the app's own, the request span joins it
 // instead of going to the global provider.
