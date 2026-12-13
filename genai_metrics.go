@@ -1,0 +1,137 @@
+package otellix
+
+import (
+	"context"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/oluwajubelo1/otellix/internal/semconv"
+	"github.com/oluwajubelo1/otellix/providers"
+)
+
+// The OpenTelemetry GenAI conventions' metrics, and Otellix's own metrics
+// with the conventions' labels. They are recorded when the semantic
+// conventions mode records the conventions' names: see
+// SetSemanticConventions.
+var (
+	genaiDuration         metric.Float64Histogram
+	genaiInputTokens      metric.Int64Counter
+	genaiOutputTokens     metric.Int64Counter
+	genaiCacheReadTokens  metric.Int64Counter
+	genaiCacheWriteTokens metric.Int64Counter
+	genaiCost             metric.Float64Counter
+	genaiUnpriced         metric.Int64Counter
+)
+
+// initGenAIMetrics creates the instruments above. initMetrics calls it once.
+func initGenAIMetrics(meter metric.Meter) {
+	genaiDuration, _ = meter.Float64Histogram(semconv.MetricInferenceDuration,
+		metric.WithDescription("GenAI client inference operation duration."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(semconv.DurationBuckets...),
+	)
+	genaiInputTokens, _ = meter.Int64Counter(semconv.MetricUsageInputTokens,
+		metric.WithDescription("The number of input (prompt) tokens used, including cached tokens."),
+		metric.WithUnit("{token}"),
+	)
+	genaiOutputTokens, _ = meter.Int64Counter(semconv.MetricUsageOutputTokens,
+		metric.WithDescription("The number of output (completion) tokens used, including reasoning tokens."),
+		metric.WithUnit("{token}"),
+	)
+	genaiCacheReadTokens, _ = meter.Int64Counter(semconv.MetricUsageCacheReadTokens,
+		metric.WithDescription("The number of input tokens served from a provider-managed cache."),
+		metric.WithUnit("{token}"),
+	)
+	genaiCacheWriteTokens, _ = meter.Int64Counter(semconv.MetricUsageCacheWriteTokens,
+		metric.WithDescription("The number of input tokens written to a provider-managed cache."),
+		metric.WithUnit("{token}"),
+	)
+	genaiCost, _ = meter.Float64Counter(semconv.MetricCostUSD,
+		metric.WithDescription("Cost of LLM calls in US dollars, from Otellix's pricing table."),
+		metric.WithUnit("USD"),
+	)
+	genaiUnpriced, _ = meter.Int64Counter(semconv.MetricUnpriced,
+		metric.WithDescription("Calls to models with no pricing, whose cost counts as $0 unless BudgetConfig.UnpricedModelPrice is set."),
+		metric.WithUnit("{call}"),
+	)
+}
+
+// tokenModality returns the gen_ai.token.modality of the tokens provider
+// counts.
+func tokenModality(provider providers.Provider) string {
+	if r, ok := provider.(providers.ModalityReporter); ok {
+		return semconv.ModalityFor(r.TokenModality())
+	}
+	return semconv.ModalityUnknown
+}
+
+// genaiMetricAttributes returns the labels shared by a call's GenAI metrics:
+// the conventions' labels, and Otellix's attribution labels that
+// SetMetricLabels turns on. responseModel is the model the provider says
+// answered, if any. Empty values are left out.
+func genaiMetricAttributes(cfg *Config, responseModel string) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{
+		attribute.String(semconv.OperationName, semconv.OperationFor(cfg.Provider)),
+		attribute.String(semconv.ProviderName, semconv.ProviderNameFor(cfg.Provider)),
+		attribute.Bool(semconv.UserAttributed, cfg.UserID != ""),
+	}
+	if cfg.Model != "" {
+		attrs = append(attrs, attribute.String(semconv.RequestModel, cfg.Model))
+	}
+	if responseModel != "" {
+		attrs = append(attrs, attribute.String(semconv.ResponseModel, responseModel))
+	}
+	labels := currentMetricLabels()
+	if labels.FeatureID && cfg.FeatureID != "" {
+		attrs = append(attrs, attribute.String(semconv.FeatureID, cfg.FeatureID))
+	}
+	if labels.UserID && cfg.UserID != "" {
+		attrs = append(attrs, attribute.String(semconv.UserIDOtellix, cfg.UserID))
+	}
+	if labels.ProjectID && cfg.ProjectID != "" {
+		attrs = append(attrs, attribute.String(semconv.ProjectID, cfg.ProjectID))
+	}
+	return attrs
+}
+
+// recordGenAIMetrics records a finished call on the GenAI metrics, if the
+// semantic conventions mode records them. err is the error the call failed
+// with, if it did. usage holds the tokens counted, even for a failed call,
+// since the conventions count the tokens of failed calls too.
+func recordGenAIMetrics(ctx context.Context, cfg *Config, usage providers.CallResult, responseModel string, elapsed time.Duration, err error, costUSD float64) {
+	if !semconv.Current().EmitsGenAI() {
+		return
+	}
+	attrs := genaiMetricAttributes(cfg, responseModel)
+
+	durationAttrs := attrs
+	if err != nil {
+		durationAttrs = append(durationAttrs[:len(durationAttrs):len(durationAttrs)],
+			attribute.String(semconv.ErrorType, errorType(err)))
+	}
+	genaiDuration.Record(ctx, elapsed.Seconds(), metric.WithAttributes(durationAttrs...))
+
+	// The conventions record only token counts above 0, and count cached
+	// tokens as input tokens, which Otellix counts apart.
+	modality := cfg.tokenModality
+	if modality == "" {
+		modality = semconv.ModalityUnknown
+	}
+	tokenAttrs := metric.WithAttributes(append(attrs[:len(attrs):len(attrs)],
+		attribute.String(semconv.TokenModality, modality))...)
+	addTokens := func(counter metric.Int64Counter, tokens int64) {
+		if tokens > 0 {
+			counter.Add(ctx, tokens, tokenAttrs)
+		}
+	}
+	addTokens(genaiInputTokens, usage.InputTokens+usage.CacheReadTokens+usage.CacheWriteTokens)
+	addTokens(genaiOutputTokens, usage.OutputTokens)
+	addTokens(genaiCacheReadTokens, usage.CacheReadTokens)
+	addTokens(genaiCacheWriteTokens, usage.CacheWriteTokens)
+
+	if err == nil || costUSD > 0 {
+		genaiCost.Add(ctx, costUSD, metric.WithAttributes(attrs...))
+	}
+}

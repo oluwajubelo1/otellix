@@ -48,6 +48,8 @@ Want to see the full stack (Prometheus + Grafana) in action? Run our one-liner d
 curl -sL https://raw.githubusercontent.com/oluwajubelo1/otellix/main/scripts/demo.sh | bash
 ```
 
+Grafana has two dashboards: one on Otellix's original metrics, and one on the OpenTelemetry GenAI conventions' metrics.
+
 ---
 
 ### 1. Simple Tracing
@@ -115,7 +117,7 @@ defer shutdown()
 ---
 
 ## 📊 Standardized OTel Attributes
-Otellix records the names of the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) on its spans, so tools built for them can read Otellix's spans. By default it also records its original `llm.*` names, so dashboards built on them keep working:
+Otellix records the names of the [OpenTelemetry GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai) on its spans and metrics, such as the `gen_ai.client.inference.duration` histogram, so tools built for them can read Otellix's telemetry. By default it also records its original `llm.*` names and `otellix.llm.*` metrics, so dashboards built on them keep working:
 
 | GenAI conventions | Original | Description |
 |---|---|---|
@@ -126,7 +128,7 @@ Otellix records the names of the [OpenTelemetry GenAI semantic conventions](http
 | `otellix.cost.usd` | `llm.cost_usd` | Real-time USD cost of the call |
 | `user.id` | `llm.user_id` | The user the call is charged to |
 
-Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEMCONV=gen_ai`, to record only the conventions' names. See [Semantic Conventions](docs/semantic-conventions.md) for every name and how to move your dashboards.
+Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEMCONV=gen_ai`, to record only the conventions' names. See [Semantic Conventions](docs/semantic-conventions.md) for every span and metric name, and how to move your dashboards.
 
 ---
 
@@ -145,7 +147,7 @@ Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEM
 
 ## 📖 Deep Dives
 *   [**Architecture**](docs/architecture.md) — How Otellix fits into the OTel ecosystem.
-*   [**Semantic Conventions**](docs/semantic-conventions.md) — The OpenTelemetry GenAI names Otellix records on spans, choosing them or the original `llm.*` names, and moving your dashboards.
+*   [**Semantic Conventions**](docs/semantic-conventions.md) — The OpenTelemetry GenAI names Otellix records on spans and metrics, choosing them or the original names, and moving your dashboards.
 *   [**Tracer Providers**](docs/tracer-providers.md) — Which provider records Otellix's spans, and using Otellix in apps that trace with their own.
 *   [**Budget Guardrails**](docs/budget-guardrails.md) — Limits, fallback actions, a hook for calls over a limit, seeing what's been spent, Redis & InMemory stores.
 *   [**Budget Reservations & Cost Estimates**](docs/budget-reservations.md) — Keeping concurrent calls within a limit, and how costs are estimated.

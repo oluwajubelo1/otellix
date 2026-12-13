@@ -17,6 +17,10 @@ import (
 // The provider, model and user_attributed labels are always present.
 // user_attributed is "true" or "false", so calls with no user can still be
 // counted with user_id turned off.
+//
+// The same fields turn off otellix.user.id, otellix.project.id and
+// otellix.feature.id, the names of these labels on the OpenTelemetry GenAI
+// conventions' metrics: see SetSemanticConventions.
 type MetricLabels struct {
 	UserID    bool
 	ProjectID bool

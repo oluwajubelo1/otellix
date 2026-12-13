@@ -92,6 +92,17 @@ type Provider interface {
 	Name() string
 }
 
+// ModalityReporter is an optional interface for a Provider that knows the
+// modality of every token it counts: "text", "image" or "audio".
+//
+// Otellix records it as gen_ai.token.modality on the OpenTelemetry GenAI
+// token metrics. For a provider that doesn't implement ModalityReporter, or
+// reports any other value, the modality is "unknown", as the conventions
+// require when it can't be known.
+type ModalityReporter interface {
+	TokenModality() string
+}
+
 // --- Error types ---
 
 // RateLimitError is returned when the provider responds with HTTP 429.

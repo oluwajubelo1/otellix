@@ -261,10 +261,23 @@ func (c *Config) flagUnpriced(ctx context.Context, span trace.Span) {
 		return
 	}
 	span.SetAttributes(semconv.Bool("llm.pricing_missing", semconv.PricingMissing, true)...)
-	unpricedCount.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("provider", c.Provider),
-		attribute.String("model", c.Model),
-	))
+	mode := semconv.Current()
+	if mode.EmitsLegacy() {
+		unpricedCount.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("provider", c.Provider),
+			attribute.String("model", c.Model),
+		))
+	}
+	if mode.EmitsGenAI() {
+		attrs := []attribute.KeyValue{
+			attribute.String(semconv.OperationName, semconv.OperationFor(c.Provider)),
+			attribute.String(semconv.ProviderName, semconv.ProviderNameFor(c.Provider)),
+		}
+		if c.Model != "" {
+			attrs = append(attrs, attribute.String(semconv.RequestModel, c.Model))
+		}
+		genaiUnpriced.Add(ctx, 1, metric.WithAttributes(attrs...))
+	}
 	if _, warned := unpricedWarned.LoadOrStore(c.Provider+"/"+c.Model, true); !warned {
 		otel.Handle(fmt.Errorf("otellix: no pricing for %s/%s, so its calls are costed at $0; add it with otellix.RegisterModel", c.Provider, c.Model))
 	}
