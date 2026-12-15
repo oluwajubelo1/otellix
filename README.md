@@ -154,7 +154,7 @@ Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEM
 *   [**Metric Labels & Cardinality**](docs/metric-labels.md) — Dropping the `user_id` label so metrics scale to many users.
 *   [**SDK Middleware**](docs/sdk-middleware.md) — Trace and budget existing OpenAI and Anthropic SDK clients with one option.
 *   [**Integrations**](docs/integrations.md) — LangChainGo setup.
-*   [**Middleware & Identity**](docs/middleware.md) — Gin, Echo and Fiber attribution, verified identity.
+*   [**Middleware & Identity**](docs/middleware.md) — Gin, Echo, Fiber and net/http attribution, verified identity.
 *   [**Laravel Go**](docs/laravel-go.md) — Installing Otellix in a Laravel Go app: per-user budgets from `.env`, shared across servers through Redis, 429 Too Many Requests and a `BudgetExceeded` event once a budget runs out, an `otellix:spend` command that shows who has spent the most, and LLM calls traced inside requests. The [demo app](https://github.com/oluwajubelo1/laravel-go-otellix-demo) shows it working, and an [agent skill](docs/laravel-go.md#with-a-coding-agent) teaches coding agents to set it up.
 *   [**Verified Identity & Budgets**](docs/verified-identity.md) — Why budgets only limit verified user and project IDs, and how to set them up.
 *   [**Prompt Caching**](docs/caching.md) — ROI analysis and tracking.
