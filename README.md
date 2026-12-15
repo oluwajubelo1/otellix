@@ -2,6 +2,10 @@
 
 **Stop the LLM Bill Shock. Production-grade observability for Go backends — built on OpenTelemetry.**
 
+![A per-user budget refusing an LLM call before it's sent](assets/demo.gif)
+
+*Real Anthropic calls: alice's fourth call is refused before it's sent, and bob still gets an answer. Try it with `go run ./examples/budget-guardrail`, which uses a mock provider when there's no API key.*
+
 ![Otellix Dashboard](assets/demo_dashboard.png)
 
 [![CI](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml/badge.svg)](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml)
