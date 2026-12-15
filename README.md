@@ -1,12 +1,10 @@
 # Otellix
 
-**Stop the LLM Bill Shock. Production-grade observability for Go backends — built on OpenTelemetry.**
+**Stop the LLM Bill Shock. Cost tracking and per-user budgets for LLM calls in Go, built on OpenTelemetry.**
 
 ![A per-user budget refusing an LLM call before it's sent](assets/demo.gif)
 
 *Real Anthropic calls: alice's fourth call is refused before it's sent, and bob still gets an answer. Try it with `go run ./examples/budget-guardrail`, which uses a mock provider when there's no API key.*
-
-![Otellix Dashboard](assets/demo_dashboard.png)
 
 [![CI](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml/badge.svg)](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/oluwajubelo1/otellix.svg)](https://pkg.go.dev/github.com/oluwajubelo1/otellix)
@@ -30,8 +28,8 @@ Most LLM observability tools tell you what you spent *after* the money is gone. 
 - **🔌 Automatic Attribution**: Capture `user_id` and `project_id` with Gin, Echo or Fiber middleware, from your auth or a verified JWT. No more manual context plumbing, and no way for callers to forge their way past a budget.
 - **🧱 Laravel Go Package**: Add `otellixlaravel.New()` to your Laravel Go app. Every call is charged to the signed-in user, limited by budgets you set in `.env`, shared by every server through your app's Redis, and traced inside the request that made it. A call over budget answers *429 Too Many Requests*, as Laravel's rate limits do, and dispatches a `BudgetExceeded` event for your listeners. `laravel otellix:spend` shows who has spent the most, and what's left of their limits. To try it first, run the [demo app](https://github.com/oluwajubelo1/laravel-go-otellix-demo), which needs only Go. If a coding agent writes your code, `npx skills add oluwajubelo1/otellix` gives it Otellix's [agent skill](docs/laravel-go.md#with-a-coding-agent), which teaches it to set the package up.
 - **🗄️ Redis Budget Store**: Distributed budget enforcement for high-availability production clusters, on one Redis server, Sentinel or a Redis Cluster.
-- **🚀 Go-Native & High-Performance**: Built for Go 1.22+ using native streaming and OpenTelemetry. 
-- **📊 Standard-Compliant (OTel)**: 100% OTel compliant. Works with Jaeger, Honeycomb, Prometheus, and Grafana.
+- **🚀 Go-Native**: Needs Go 1.23 or later. Streams are Go iterators, and tracing uses OpenTelemetry's Go SDK.
+- **📊 Built on OpenTelemetry**: Spans and metrics go to any OpenTelemetry backend, such as Jaeger, Honeycomb, Prometheus or Grafana. They carry the names of OpenTelemetry's [GenAI semantic conventions](#-standardized-otel-attributes), which are still in development, and by default Otellix's original `llm.*` names as well.
 - **💎 Prompt Caching ROI**: Track exactly how much you save with Anthropic/OpenAI prompt caching.
 
 ---
