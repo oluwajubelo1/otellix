@@ -10,3 +10,6 @@ coverage.out
 /assets/gophercon/
 /assets/otellix-*
 /awesome-go/
+
+# The video scripts/record-demo.sh makes for social posts; the GIF is committed.
+/assets/demo.mp4
