@@ -9,7 +9,7 @@ Otellix is designed to be provider-agnostic. It wraps existing SDKs and provides
 | Provider | Models Supported | Notes |
 | --- | --- | --- |
 | **OpenAI** | `gpt-5.5`, `gpt-5.4`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4.1*`, `gpt-4-turbo`, `gpt-4`, `gpt-3.5-turbo`, `o3`, `o3-mini`, `o3-pro`, `o4-mini`, `o1`, `o1-mini`, `o1-pro`, `gpt-oss-120b`, `gpt-oss-20b` | Uses `openai-go`. Automatically tracks cached tokens. |
-| **Anthropic** | `claude-opus-5`, `claude-opus-4.5`–`4.8`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-5`, `claude-sonnet-4.5`/`4.6`, `claude-3-7-sonnet`, `claude-haiku-4.5`, `claude-haiku-3.5`, `claude-3-haiku`, `claude-fable-5`, `claude-mythos-5` | Uses `anthropic-sdk-go`. Tracks prompt caching. |
+| **Anthropic** | `claude-opus-5.5`, `claude-opus-5`, `claude-opus-4.5`–`4.8`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-5.5`, `claude-sonnet-5`, `claude-sonnet-4.5`/`4.6`, `claude-3-7-sonnet`, `claude-haiku-5.5`, `claude-haiku-4.5`, `claude-haiku-3.5`, `claude-3-haiku`, `claude-fable-5.2`/`5.1`/`5`, `claude-mythos-5.2`/`5.1`/`5` | Uses `anthropic-sdk-go`. Tracks prompt caching. |
 | **Google Gemini**| `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.1-pro`, `gemini-3-pro`, `gemini-3-flash`, `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-pro`, `gemini-1.5-flash` | Uses `google-genai`. |
 | **Ollama** | Any (Llama 3, Mistral, Phi-3, etc.) | High-performance, zero-dependency NDJSON streaming. |
 
@@ -116,6 +116,32 @@ otellix.RegisterModel("openai", "custom-model-v1", otellix.PricingEntry{
     CacheWritePricePerMToken: 15.0,  // $15.00 per 1M cached tokens written
 })
 ```
+
+### Prices that depend on prompt length
+
+Some models charge more when a prompt is long. Claude Haiku 5.5, for example, costs $0.10 per million input tokens for a prompt of up to 100,000 tokens, and $0.50 above that. Its output costs more too, $2.50 per million instead of $0.50. Otellix's built-in price for Haiku 5.5 already does this.
+
+For a model you register yourself, put the higher prices in `LongPrompt`:
+
+```go
+otellix.RegisterModel("custom", "my-model", otellix.PricingEntry{
+    InputPricePerMToken:  1.00,
+    OutputPricePerMToken: 4.00,
+    LongPrompt: otellix.LongPromptPricing{
+        AbovePromptTokens:    200_000, // these prices apply above 200,000 prompt tokens
+        InputPricePerMToken:  2.00,
+        OutputPricePerMToken: 8.00,
+    },
+})
+```
+
+How Otellix applies them:
+
+- A call's prompt length is its input tokens plus its cache read and cache write tokens.
+- If that's more than `AbovePromptTokens`, every token of the call is charged at the `LongPrompt` prices, output included. A prompt of exactly `AbovePromptTokens` pays the standard prices.
+- The budget check before a call follows the same rule, using the prompt length it estimates.
+- Fill in every `LongPrompt` price the model has. A price you leave at 0 makes those tokens free on long prompts. If the model has cache prices, set `CacheReadPricePerMToken` and `CacheWritePricePerMToken` in `LongPrompt` as well.
+- Leave `LongPrompt` out for a model whose prices don't depend on prompt length.
 
 ## Creating a Custom Provider
 

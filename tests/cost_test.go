@@ -35,7 +35,7 @@ func TestCalculateCost(t *testing.T) {
 			provider: "anthropic",
 			model:    "claude-haiku-4-5",
 			result:   providers.CallResult{InputTokens: 5000, OutputTokens: 1000, CacheReadTokens: 0, CacheWriteTokens: 0},
-			wantCost: (5000.0*0.80 + 1000.0*4.0) / 1_000_000,
+			wantCost: (5000.0*1.0 + 1000.0*5.0) / 1_000_000,
 		},
 		// --- OpenAI ---
 		{
@@ -102,7 +102,7 @@ func TestCalculateCost(t *testing.T) {
 			provider: "anthropic",
 			model:    "claude-sonnet-5",
 			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 0, CacheWriteTokens: 0},
-			wantCost: (1000.0*3.0 + 500.0*15.0) / 1_000_000,
+			wantCost: (1000.0*2.0 + 500.0*10.0) / 1_000_000,
 		},
 		{
 			name:     "anthropic/claude-opus-5",
@@ -110,6 +110,41 @@ func TestCalculateCost(t *testing.T) {
 			model:    "claude-opus-5",
 			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 0, CacheWriteTokens: 0},
 			wantCost: (1000.0*5.0 + 500.0*25.0) / 1_000_000,
+		},
+		{
+			name:     "anthropic/claude-opus-5-5",
+			provider: "anthropic",
+			model:    "claude-opus-5-5",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 300},
+			wantCost: (1000.0*4.0 + 500.0*20.0 + 2000.0*0.20 + 300.0*5.0) / 1_000_000,
+		},
+		{
+			name:     "anthropic/claude-sonnet-5-5",
+			provider: "anthropic",
+			model:    "claude-sonnet-5-5",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 300},
+			wantCost: (1000.0*2.0 + 500.0*10.0 + 2000.0*0.10 + 300.0*2.50) / 1_000_000,
+		},
+		{
+			name:     "anthropic/claude-haiku-5-5",
+			provider: "anthropic",
+			model:    "claude-haiku-5-5",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 300},
+			wantCost: (1000.0*0.10 + 500.0*0.50 + 2000.0*0.01 + 300.0*0.125) / 1_000_000,
+		},
+		{
+			name:     "anthropic/claude-fable-5-2",
+			provider: "anthropic",
+			model:    "claude-fable-5-2",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 300},
+			wantCost: (1000.0*8.0 + 500.0*40.0 + 2000.0*0.20 + 300.0*10.0) / 1_000_000,
+		},
+		{
+			name:     "anthropic/claude-fable-5-1",
+			provider: "anthropic",
+			model:    "claude-fable-5-1",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 2000, CacheWriteTokens: 300},
+			wantCost: (1000.0*10.0 + 500.0*50.0 + 2000.0*0.25 + 300.0*12.50) / 1_000_000,
 		},
 		{
 			name:     "anthropic/claude-haiku-3",
@@ -336,4 +371,58 @@ func TestRegisterModel(t *testing.T) {
 	if diff := cost - want; diff > 1e-9 || diff < -1e-9 {
 		t.Errorf("cost = %f, want %f", cost, want)
 	}
+}
+
+func TestCalculateCostLongPrompt(t *testing.T) {
+	// Claude Haiku 5.5 charges more once a prompt is over 100,000 tokens,
+	// counting input, cache read and cache write tokens together.
+	tests := []struct {
+		name     string
+		result   providers.CallResult
+		wantCost float64
+	}{
+		{
+			name:     "prompt of exactly 100,000 tokens pays the standard prices",
+			result:   providers.CallResult{InputTokens: 60_000, OutputTokens: 1000, CacheReadTokens: 30_000, CacheWriteTokens: 10_000},
+			wantCost: (60_000*0.10 + 1000*0.50 + 30_000*0.01 + 10_000*0.125) / 1_000_000,
+		},
+		{
+			name:     "cache tokens count towards the prompt's length",
+			result:   providers.CallResult{InputTokens: 60_000, OutputTokens: 1000, CacheReadTokens: 30_000, CacheWriteTokens: 10_001},
+			wantCost: (60_000*0.50 + 1000*2.50 + 30_000*0.05 + 10_001*0.625) / 1_000_000,
+		},
+		{
+			name:     "long prompt pays the higher prices for output too",
+			result:   providers.CallResult{InputTokens: 150_000, OutputTokens: 2000},
+			wantCost: (150_000*0.50 + 2000*2.50) / 1_000_000,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := otellix.CalculateCost("anthropic", "claude-haiku-5-5", tt.result)
+			if diff := got - tt.wantCost; diff > 1e-12 || diff < -1e-12 {
+				t.Errorf("CalculateCost = %.12f, want %.12f", got, tt.wantCost)
+			}
+		})
+	}
+
+	t.Run("RegisterModel accepts long-prompt prices", func(t *testing.T) {
+		otellix.RegisterModel("custom", "long-prompt-model", otellix.PricingEntry{
+			InputPricePerMToken:  1.0,
+			OutputPricePerMToken: 2.0,
+			LongPrompt: otellix.LongPromptPricing{
+				AbovePromptTokens:    1000,
+				InputPricePerMToken:  3.0,
+				OutputPricePerMToken: 4.0,
+			},
+		})
+		short := otellix.CalculateCost("custom", "long-prompt-model", providers.CallResult{InputTokens: 1000, OutputTokens: 1000})
+		long := otellix.CalculateCost("custom", "long-prompt-model", providers.CallResult{InputTokens: 1001, OutputTokens: 1000})
+		if want := (1000*1.0 + 1000*2.0) / 1_000_000; short-want > 1e-12 || short-want < -1e-12 {
+			t.Errorf("short prompt cost = %.12f, want %.12f", short, want)
+		}
+		if want := (1001*3.0 + 1000*4.0) / 1_000_000; long-want > 1e-12 || long-want < -1e-12 {
+			t.Errorf("long prompt cost = %.12f, want %.12f", long, want)
+		}
+	})
 }
