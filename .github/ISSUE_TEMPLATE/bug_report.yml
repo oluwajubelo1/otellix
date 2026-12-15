@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Otellix version
-      description: Output of `otellix --version`, or the module version you are using.
+      description: The version in your go.mod (`go list -m github.com/oluwajubelo1/otellix`). If you use middleware/fiber or integrations/laravelgo, add that module's version too.
       placeholder: v1.14.0
     validations:
       required: true
@@ -40,13 +40,14 @@ body:
     id: semconv
     attributes:
       label: Semantic conventions mode
-      description: Are you running with OTELLIX_SEMCONV set, or the default?
+      description: Which conventions mode are you running? It's set with OTELLIX_SEMCONV or otellix.SetSemanticConventions, and dup is the default.
       options:
-        - Default
-        - OTELLIX_SEMCONV
+        - dup (default)
+        - legacy
+        - gen_ai
         - Not sure
     validations:
-      required: true
+      required: false
   - type: textarea
     id: what-happened
     attributes:
