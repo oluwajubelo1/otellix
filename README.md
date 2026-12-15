@@ -4,10 +4,6 @@
 
 ![Otellix Dashboard](assets/demo_dashboard.png)
 
-<div align="center">
-  <a href="https://oluwajubelo1.github.io/otellix/docs/demo/"><strong>Live Interactive Demo →</strong></a>
-</div>
-
 [![CI](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml/badge.svg)](https://github.com/oluwajubelo1/otellix/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/oluwajubelo1/otellix.svg)](https://pkg.go.dev/github.com/oluwajubelo1/otellix)
 [![Go Report Card](https://goreportcard.com/badge/github.com/oluwajubelo1/otellix)](https://goreportcard.com/report/github.com/oluwajubelo1/otellix)
