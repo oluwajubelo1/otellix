@@ -20,11 +20,31 @@ type PricingEntry struct {
 	OutputPricePerMToken     float64 // USD per 1 million output tokens
 	CacheReadPricePerMToken  float64 // USD per 1 million cached tokens read (hits)
 	CacheWritePricePerMToken float64 // USD per 1 million cached tokens written (creation)
+
+	// LongPrompt holds the prices for calls whose prompt is longer than
+	// LongPrompt.AbovePromptTokens, for a model that charges more for long
+	// prompts. Claude Haiku 5.5 does above 100,000 tokens. Leave it unset
+	// for a model whose prices don't depend on prompt length.
+	LongPrompt LongPromptPricing
+}
+
+// LongPromptPricing is what a model charges per million tokens for a call
+// whose prompt is longer than AbovePromptTokens. The prompt's length counts
+// its input, cache read and cache write tokens together. Every token of such
+// a call, output included, is charged at these prices.
+type LongPromptPricing struct {
+	AbovePromptTokens        int64 // 0 means the model has no long-prompt prices
+	InputPricePerMToken      float64
+	OutputPricePerMToken     float64
+	CacheReadPricePerMToken  float64
+	CacheWritePricePerMToken float64
 }
 
 // pricingTable holds the default pricing keyed by "provider/model".
 // Protected by pricingMu for concurrent RegisterModel calls.
-// Prices are USD per 1 million tokens (July–August 2026).
+// Prices are USD per 1 million tokens. Anthropic's were checked against
+// its pricing page in December 2026, the others in July–August 2026.
+// CacheWritePricePerMToken is the price of a 5-minute cache write.
 var (
 	pricingMu    sync.RWMutex
 	pricingTable = map[string]PricingEntry{
@@ -34,24 +54,36 @@ var (
 		"anthropic/claude-opus-4-7":            {InputPricePerMToken: 5.0, OutputPricePerMToken: 25.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 6.25},
 		"anthropic/claude-opus-4-8":            {InputPricePerMToken: 5.0, OutputPricePerMToken: 25.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 6.25},
 		"anthropic/claude-opus-5":              {InputPricePerMToken: 5.0, OutputPricePerMToken: 25.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 6.25},
+		"anthropic/claude-opus-5-5":            {InputPricePerMToken: 4.0, OutputPricePerMToken: 20.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 5.00},
 		"anthropic/claude-opus-4-1":            {InputPricePerMToken: 15.0, OutputPricePerMToken: 75.0, CacheReadPricePerMToken: 1.50, CacheWritePricePerMToken: 18.75},
 		"anthropic/claude-opus-4":              {InputPricePerMToken: 15.0, OutputPricePerMToken: 75.0, CacheReadPricePerMToken: 1.50, CacheWritePricePerMToken: 18.75},
 		"anthropic/claude-3-opus":              {InputPricePerMToken: 15.0, OutputPricePerMToken: 75.0, CacheReadPricePerMToken: 1.50, CacheWritePricePerMToken: 18.75},
 		"anthropic/claude-3-opus-20240229":     {InputPricePerMToken: 15.0, OutputPricePerMToken: 75.0, CacheReadPricePerMToken: 1.50, CacheWritePricePerMToken: 18.75},
 		"anthropic/claude-sonnet-4-5":          {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
 		"anthropic/claude-sonnet-4-6":          {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
-		"anthropic/claude-sonnet-5":            {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
+		"anthropic/claude-sonnet-5":            {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 2.50},
+		"anthropic/claude-sonnet-5-5":          {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 2.50},
 		"anthropic/claude-3-5-sonnet":          {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
 		"anthropic/claude-3-5-sonnet-20240620": {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
 		"anthropic/claude-3-7-sonnet":          {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
 		"anthropic/claude-sonnet-4":            {InputPricePerMToken: 3.0, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.30, CacheWritePricePerMToken: 3.75},
-		"anthropic/claude-haiku-4-5":           {InputPricePerMToken: 0.80, OutputPricePerMToken: 4.0, CacheReadPricePerMToken: 0.08, CacheWritePricePerMToken: 1.00},
+		"anthropic/claude-haiku-4-5":           {InputPricePerMToken: 1.0, OutputPricePerMToken: 5.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 1.25},
 		"anthropic/claude-haiku-3-5":           {InputPricePerMToken: 0.80, OutputPricePerMToken: 4.0, CacheReadPricePerMToken: 0.08, CacheWritePricePerMToken: 1.00},
 		"anthropic/claude-3-5-haiku":           {InputPricePerMToken: 0.80, OutputPricePerMToken: 4.0, CacheReadPricePerMToken: 0.08, CacheWritePricePerMToken: 1.00},
 		"anthropic/claude-haiku-3":             {InputPricePerMToken: 0.25, OutputPricePerMToken: 1.25, CacheReadPricePerMToken: 0.025, CacheWritePricePerMToken: 0.3125},
 		"anthropic/claude-3-haiku":             {InputPricePerMToken: 0.25, OutputPricePerMToken: 1.25, CacheReadPricePerMToken: 0.025, CacheWritePricePerMToken: 0.3125},
 		"anthropic/claude-fable-5":             {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 1.00, CacheWritePricePerMToken: 12.50},
 		"anthropic/claude-mythos-5":            {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 1.00, CacheWritePricePerMToken: 12.50},
+		"anthropic/claude-fable-5-1":           {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 0.25, CacheWritePricePerMToken: 12.50},
+		"anthropic/claude-mythos-5-1":          {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 0.25, CacheWritePricePerMToken: 12.50},
+		"anthropic/claude-fable-5-2":           {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 10.00},
+		"anthropic/claude-mythos-5-2":          {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 10.00},
+
+		// Claude Haiku 5.5 charges more for prompts over 100,000 tokens.
+		"anthropic/claude-haiku-5-5": {
+			InputPricePerMToken: 0.10, OutputPricePerMToken: 0.50, CacheReadPricePerMToken: 0.01, CacheWritePricePerMToken: 0.125,
+			LongPrompt: LongPromptPricing{AbovePromptTokens: 100_000, InputPricePerMToken: 0.50, OutputPricePerMToken: 2.50, CacheReadPricePerMToken: 0.05, CacheWritePricePerMToken: 0.625},
+		},
 
 		// --- OpenAI ---
 		"openai/gpt-5.5":       {InputPricePerMToken: 5.0, OutputPricePerMToken: 30.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 5.0},
@@ -189,10 +221,16 @@ func CalculateCost(provider, model string, result providers.CallResult) float64 
 
 // cost returns the USD cost of the tokens in result at this pricing.
 func (e PricingEntry) cost(result providers.CallResult) float64 {
-	inputCost := float64(result.InputTokens) * e.InputPricePerMToken / 1_000_000
-	outputCost := float64(result.OutputTokens) * e.OutputPricePerMToken / 1_000_000
-	readCacheCost := float64(result.CacheReadTokens) * e.CacheReadPricePerMToken / 1_000_000
-	writeCacheCost := float64(result.CacheWriteTokens) * e.CacheWritePricePerMToken / 1_000_000
+	in, out, read, write := e.InputPricePerMToken, e.OutputPricePerMToken, e.CacheReadPricePerMToken, e.CacheWritePricePerMToken
+	if l := e.LongPrompt; l.AbovePromptTokens > 0 &&
+		result.InputTokens+result.CacheReadTokens+result.CacheWriteTokens > l.AbovePromptTokens {
+		in, out, read, write = l.InputPricePerMToken, l.OutputPricePerMToken, l.CacheReadPricePerMToken, l.CacheWritePricePerMToken
+	}
+
+	inputCost := float64(result.InputTokens) * in / 1_000_000
+	outputCost := float64(result.OutputTokens) * out / 1_000_000
+	readCacheCost := float64(result.CacheReadTokens) * read / 1_000_000
+	writeCacheCost := float64(result.CacheWriteTokens) * write / 1_000_000
 
 	return inputCost + outputCost + readCacheCost + writeCacheCost
 }
