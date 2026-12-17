@@ -6,11 +6,12 @@ import (
 
 	"github.com/oluwajubelo1/otellix"
 	"github.com/oluwajubelo1/otellix/internal/semconv"
+	"github.com/oluwajubelo1/otellix/internal/tracing"
 	"github.com/oluwajubelo1/otellix/providers"
 	"github.com/tmc/langchaingo/callbacks"
 	"github.com/tmc/langchaingo/llms"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -54,18 +55,40 @@ func NewOtellixHandler(opts ...Option) *OtellixHandler {
 	return h
 }
 
-// HandleLLMStart is called when an LLM starts.
+// ownSpan reports whether a call made with ctx is recorded on a span of
+// the handler's own, rather than on the span in ctx: when ctx has no
+// recording span, or when it is the context of an Otellix run. A run's span
+// describes the whole run, so each call in it gets a span of its own, a
+// child of the run's, as the calls Otellix traces itself do.
+func ownSpan(ctx context.Context) bool {
+	return !trace.SpanFromContext(ctx).IsRecording() || otellix.RunFromContext(ctx) != nil
+}
+
+// startCallSpan starts a span of the handler's own for a call made with ctx.
+func startCallSpan(ctx context.Context, provider, model string) trace.Span {
+	_, span := tracing.Tracer(ctx, tracerName).Start(ctx, semconv.SpanName(semconv.Current(), provider, model, false))
+	return span
+}
+
+// HandleLLMStart is called when an LLM starts. It adds an event to the span
+// in ctx. A call that gets a span of its own has no span yet, so it gets no
+// event.
 func (h *OtellixHandler) HandleLLMStart(ctx context.Context, prompts []string) {
-	span := trace.SpanFromContext(ctx)
-	span.AddEvent(startEvent(), trace.WithAttributes(
+	if ownSpan(ctx) {
+		return
+	}
+	trace.SpanFromContext(ctx).AddEvent(startEvent(), trace.WithAttributes(
 		countAttributes("llm.prompt_count", semconv.LangChainPromptCount, len(prompts))...,
 	))
 }
 
-// HandleLLMGenerateContentStart is called when an LLM starts.
+// HandleLLMGenerateContentStart is called when an LLM starts. Like
+// HandleLLMStart, it adds an event to the span in ctx.
 func (h *OtellixHandler) HandleLLMGenerateContentStart(ctx context.Context, ms []llms.MessageContent) {
-	span := trace.SpanFromContext(ctx)
-	span.AddEvent(startEvent(), trace.WithAttributes(
+	if ownSpan(ctx) {
+		return
+	}
+	trace.SpanFromContext(ctx).AddEvent(startEvent(), trace.WithAttributes(
 		countAttributes("llm.message_count", semconv.LangChainMessageCount, len(ms))...,
 	))
 }
@@ -100,11 +123,12 @@ func (h *OtellixHandler) HandleLLMGenerateContentEnd(ctx context.Context, res *l
 
 	// LangChainGo does not create a span itself and passes the caller's context
 	// through unchanged, so if it contains no recording span we create our own
-	// to guarantee telemetry is always exported.
+	// to guarantee telemetry is always exported. We do too in an Otellix run,
+	// rather than overwrite what the run's span records.
 	mode := semconv.Current()
 	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
-		_, span = otel.Tracer(tracerName).Start(ctx, semconv.SpanName(mode, provider, model, false))
+	if ownSpan(ctx) {
+		span = startCallSpan(ctx, provider, model)
 		defer span.End()
 	}
 
@@ -159,9 +183,15 @@ func (h *OtellixHandler) HandleLLMGenerateContentEnd(ctx context.Context, res *l
 	span.AddEvent(endEvent())
 }
 
-// HandleLLMError is called when an LLM errors.
+// HandleLLMError is called when an LLM errors. It records the error on the
+// span in ctx, or, in an Otellix run, on a span of its own for the call.
 func (h *OtellixHandler) HandleLLMError(ctx context.Context, err error) {
 	span := trace.SpanFromContext(ctx)
+	if otellix.RunFromContext(ctx) != nil {
+		span = startCallSpan(ctx, h.provider, h.model)
+		span.SetStatus(codes.Error, err.Error())
+		defer span.End()
+	}
 	span.RecordError(err)
 	if semconv.Current().EmitsGenAI() {
 		span.SetAttributes(attribute.String(semconv.ErrorType, semconv.ErrorTypeOther))

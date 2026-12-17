@@ -36,6 +36,12 @@ func main() {
 
 The handler attaches `llm.*` attributes to a recording span in the context if one exists. If the context has no span (e.g. `context.Background()`), the handler creates and exports its own `llm.call` span, so telemetry is always captured without extra setup.
 
+### Inside an agent run
+
+If the context carries an Otellix [agent run](agent-runs.md), the handler starts a span of its own for each call, a child of the run's span. It doesn't add the call's attributes to the run's span, which records the run's totals. The call's span is named as other calls' spans are: `llm.call`, or in `gen_ai` mode `chat gpt-4o`, for example.
+
+The run doesn't count these calls, or what they cost: LangChainGo's callbacks can't stop a call, so the run's limits couldn't apply to them. Calls made with `otellix.Trace`, `otellix.TraceStream` or the [SDK middleware](sdk-middleware.md) count towards the run, and are stopped by its limits.
+
 ### Features
 - **Automatic Token Mapping**: Maps provider-specific usage metadata to `llm.input_tokens` / `llm.output_tokens`.
 - **Cost Tracking**: With `WithProvider`/`WithModel` configured, `llm.cost_usd` is computed from the pricing table.

@@ -114,11 +114,26 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 		if err := cfg.unpricedError(); err != nil {
 			return providers.CallResult{}, err
 		}
+	}
 
-		// Hold the estimated cost while the call runs, so concurrent calls
-		// can't all pass the check before any of them records its spend.
+	// Hold the estimated cost while the call runs, against its run's limits
+	// and its budgets, so concurrent calls can't all pass the check before
+	// any of them records its spend. A run's limits come first: when they
+	// stop a call, the run is over, whatever the budgets would do.
+	run := RunFromContext(ctx)
+	var estimate float64
+	if run != nil || enforcer != nil {
+		estimate = cfg.estimateCost(params)
+	}
+	hold, err := run.reserve(estimate)
+	if err != nil {
+		return providers.CallResult{}, err
+	}
+	defer hold.release()
+
+	if enforcer != nil {
 		var allowed bool
-		reservation, allowed = enforcer.Reserve(ctx, cfg.UserID, cfg.ProjectID, cfg.estimateCost(params))
+		reservation, allowed = enforcer.Reserve(ctx, cfg.UserID, cfg.ProjectID, estimate)
 		defer reservation.Release(ctx)
 
 		if !allowed {
@@ -127,6 +142,7 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 			}
 		}
 	}
+	hold.commit()
 
 	// Dynamic Prompt Optimization: allow custom decorators to modify params based on budget status.
 	if cfg.PromptDecorator != nil {
@@ -147,11 +163,11 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 		// Only the caller whose call runs records spend. The others are
 		// charged nothing, and their holds are released when Trace returns.
 		return collapse(ctx, cacheKey, func() (providers.CallResult, error) {
-			return traceCall(ctx, provider, params, cfg, enforcer, reservation, cacheKey)
+			return traceCall(ctx, provider, params, cfg, enforcer, reservation, hold, cacheKey)
 		})
 	}
 
-	return traceCall(ctx, provider, params, cfg, enforcer, reservation, "")
+	return traceCall(ctx, provider, params, cfg, enforcer, reservation, hold, "")
 }
 
 // overBudget applies the budget's FallbackAction to a call whose estimated
@@ -192,8 +208,9 @@ func (c *Config) downgrade(params *providers.CallParams) bool {
 }
 
 // traceCall makes the provider call inside a span and records its metrics,
-// budget spend and analytics. cacheKey is empty when caching is off.
-func traceCall(ctx context.Context, provider providers.Provider, params providers.CallParams, cfg *Config, enforcer *BudgetEnforcer, reservation *Reservation, cacheKey string) (providers.CallResult, error) {
+// budget spend, run spend and analytics. cacheKey is empty when caching is
+// off.
+func traceCall(ctx context.Context, provider providers.Provider, params providers.CallParams, cfg *Config, enforcer *BudgetEnforcer, reservation *Reservation, hold *runHold, cacheKey string) (providers.CallResult, error) {
 	// Hook 2: Pre-call anomaly block check.
 	if cfg.AnomalyConfig != nil && cfg.AnomalyConfig.Action == AnomalyBlock {
 		estimated := EstimateCost(cfg.Provider, cfg.Model, 500)
@@ -291,9 +308,11 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		LatencyMs:        latencyMs,
 	})
 
+	// Record the actual cost before releasing the holds, so the spend is
+	// never briefly uncounted.
+	hold.charge(result, costUSD)
+	hold.release()
 	if enforcer != nil {
-		// Record the actual cost before releasing the hold, so the spend is
-		// never briefly uncounted.
 		enforcer.Record(ctx, cfg.UserID, cfg.ProjectID, costUSD)
 		reservation.Release(ctx)
 

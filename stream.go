@@ -34,6 +34,9 @@ type Stream struct {
 	// exceeded is set when the stream went over a limit before it started,
 	// which OnExceeded has already been told about.
 	exceeded bool
+	// runHold is the stream's hold on the limits of the run it's part of,
+	// if any.
+	runHold *runHold
 
 	// Aggregated metrics
 	inputTokens      int64
@@ -81,21 +84,35 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		if err := cfg.unpricedError(); err != nil {
 			return nil, err
 		}
+	}
 
-		// Hold the estimated cost until the stream is closed. Recv still
-		// cuts the stream off if it runs past the budget.
-		estimate := cfg.estimateCost(params)
+	// Hold the estimated cost until the stream is closed, against its run's
+	// limits and its budgets, as Trace does. Recv still cuts the stream off
+	// if it runs past what they can cover.
+	run := RunFromContext(ctx)
+	var estimate float64
+	if run != nil || enforcer != nil {
+		estimate = cfg.estimateCost(params)
+	}
+	hold, err := run.reserve(estimate)
+	if err != nil {
+		return nil, err
+	}
+
+	if enforcer != nil {
 		var allowed bool
 		reservation, allowed = enforcer.Reserve(ctx, cfg.UserID, cfg.ProjectID, estimate)
 		if allowed {
 			covered = estimate
 		} else {
 			if err := cfg.overBudget(ctx, enforcer, &params); err != nil {
+				hold.release()
 				return nil, err
 			}
 			exceeded = true
 		}
 	}
+	hold.commit()
 
 	spanName := cfg.SpanName
 	if spanName == "" {
@@ -127,6 +144,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		recordGenAIMetrics(ctx, cfg, providers.CallResult{}, "", time.Since(start), err, 0)
 		span.End()
 		reservation.Release(ctx)
+		hold.release()
 		return nil, err
 	}
 
@@ -140,6 +158,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		holds:    holdsOf(reservation),
 		covered:  covered,
 		exceeded: exceeded,
+		runHold:  hold,
 		start:    start,
 	}, nil
 }
@@ -153,11 +172,13 @@ func holdsOf(r *Reservation) []*Reservation {
 }
 
 // Recv returns the stream's next event, and adds its tokens to the stream's
-// cost. When an event's token takes the cost past what the budget can still
+// cost. When an event's token takes the cost past what the stream's run can
+// still cover, Recv closes the stream and returns the event with a
+// *RunLimitError. When it takes the cost past what the budget can still
 // cover, a budget with FallbackBlock closes the stream, and Recv returns the
 // event with a *BudgetExceededError. Usage that comes after the last token,
 // as OpenAI and Anthropic send it, is charged when the stream ends, without
-// that check.
+// those checks.
 func (s *Stream) Recv() (providers.StreamEvent, error) {
 	evt, err := s.base.Recv()
 	if evt.Token != "" && !s.firstChunk && !s.closed {
@@ -188,6 +209,16 @@ func (s *Stream) Recv() (providers.StreamEvent, error) {
 	// ends after it, its usage is charged without a check, as usage sent
 	// with io.EOF is. If the stream goes on, the check on the next token
 	// counts it.
+	//
+	// The run's limits come first, and always cut the stream off: when
+	// they're reached, the run is over.
+	if evt.Token != "" {
+		if err := s.runHold.cover(s.costUSD); err != nil {
+			s.span.AddEvent(eventName("budget.aborted", semconv.BudgetAbortedEvent))
+			_ = s.Close() // the run's error is what the caller needs
+			return evt, err
+		}
+	}
 	if s.enforcer != nil && evt.Token != "" && !s.overLimit && !s.cover() {
 		if s.cfg.BudgetConfig.FallbackAction == FallbackBlock {
 			s.span.AddEvent(eventName("budget.aborted", semconv.BudgetAbortedEvent))
@@ -335,6 +366,8 @@ func (s *Stream) Close() error {
 		LatencyMs:        latencyMs,
 	})
 
+	s.runHold.charge(usage, s.costUSD)
+	s.runHold.release()
 	if s.enforcer != nil {
 		s.enforcer.Record(s.ctx, s.cfg.UserID, s.cfg.ProjectID, s.costUSD)
 		for _, h := range s.holds {

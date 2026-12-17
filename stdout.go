@@ -20,6 +20,9 @@ func defaultDevPrinter(ctx context.Context, cfg *Config, result *providers.CallR
 	if cfg.UserID != "" {
 		fmt.Printf(" | user: %s", cfg.UserID)
 	}
+	if run := RunFromContext(ctx); run != nil {
+		fmt.Printf(" | run: %s", run.label())
+	}
 	fmt.Println()
 
 	// Line 2: tokens | cost | latency

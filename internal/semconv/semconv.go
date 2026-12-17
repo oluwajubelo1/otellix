@@ -103,14 +103,22 @@ const (
 	UsageCacheWriteInputTokens = "gen_ai.usage.cache_write.input_tokens"
 	ErrorType                  = "error.type"
 	UserID                     = "user.id"
+	AgentName                  = "gen_ai.agent.name"
+	AgentInvocationRoot        = "gen_ai.agent.invocation.root"
 
-	// OperationChat and OperationGenerateContent are values of OperationName.
+	// OperationChat and OperationGenerateContent are values of OperationName
+	// for a call to a model, and OperationInvokeAgent for an agent's run.
 	OperationChat            = "chat"
 	OperationGenerateContent = "generate_content"
+	OperationInvokeAgent     = "invoke_agent"
 
 	// ErrorTypeOther is the conventions' value of ErrorType for errors of no
 	// known class.
 	ErrorTypeOther = "_OTHER"
+
+	// ErrorTypeRunLimit is Otellix's value of ErrorType for a run that one
+	// of its limits stopped.
+	ErrorTypeRunLimit = "run_limit"
 
 	// TokenModality labels the token metrics with the modality of the tokens
 	// counted. ModalityText and ModalityUnknown are values of it.
@@ -174,6 +182,10 @@ const (
 	PricingMissing    = "otellix.pricing.missing"
 	UsageEstimated    = "otellix.usage.estimated"
 	BudgetRemaining   = "otellix.budget.remaining"
+	RunID             = "otellix.run.id"
+	RunLimitUSD       = "otellix.run.limit.usd"
+	RunMaxCalls       = "otellix.run.max_calls"
+	RunCalls          = "otellix.run.calls"
 
 	BudgetWarningEvent     = "otellix.budget.warning"
 	BudgetAbortedEvent     = "otellix.budget.aborted"

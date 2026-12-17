@@ -281,7 +281,8 @@ func (c *Config) unpricedError() error {
 	return nil
 }
 
-// estimateCost estimates the cost of a budgeted call before it is made.
+// estimateCost estimates what a call will cost before it is made, for the
+// checks of its budgets and of its run.
 func (c *Config) estimateCost(params providers.CallParams) float64 {
 	entry, _ := c.pricing()
 	return entry.cost(estimateTokens(params, c.BudgetConfig.estimatedOutputTokens(params)))
