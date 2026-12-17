@@ -1,6 +1,6 @@
 # Middleware & Identity
 
-Tracking costs is only useful if you know **who** is spending the money. Otellix provides HTTP middleware for **Gin**, **Echo** and **Fiber** that reads the user and project from each incoming request and puts them on the request context. A plain [`net/http`](#nethttp) server needs no middleware at all. Every `otellix.Trace()` and `otellix.TraceStream()` call made while handling that request is then attributed automatically. You don't have to pass IDs through your code.
+Tracking costs is only useful if you know **who** is spending the money. Otellix provides HTTP middleware for **Gin**, **Echo** and **Fiber** that reads the user and project from each incoming request and puts them on the request context. Every `otellix.Trace()` and `otellix.TraceStream()` call made while handling that request is then attributed automatically. You don't have to pass IDs through your code. A plain [`net/http`](#nethttp) server doesn't need Otellix middleware: a small handler wrapper does the same job.
 
 > This guide covers the HTTP side. For how attribution works in general (precedence, metrics, finding calls with no user, `UnattributedLimit`), see [Cost Attribution](attribution.md). **If you enforce budgets, also read [Verified Identity & Budgets](verified-identity.md):** budgets only apply limits to IDs the middleware has verified.
 
@@ -344,7 +344,7 @@ go run examples/net-http/main.go
 curl -H 'X-User-ID: alice' http://localhost:8080/joke
 ```
 
-The terminal summary then shows `user: alice`. For identity your auth has verified, call `otellix.ContextWithUser` from that step instead, so budgets apply limits to it; see [Verified Identity & Budgets](verified-identity.md). There is no `net/http` middleware in the `middleware` package: the wrapper above is all a plain server needs, and exporting one is an API decision that needs an issue first.
+The terminal summary then shows `user: alice`. For identity your auth has verified, call `otellix.ContextWithUser` from that step instead, so budgets apply limits to it; see [Verified Identity & Budgets](verified-identity.md). The `middleware` package has no `net/http` middleware because the wrapper above is all a plain server needs.
 
 ---
 
