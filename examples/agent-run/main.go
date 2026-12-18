@@ -65,8 +65,15 @@ func main() {
 
 		var stopped *otellix.RunLimitError
 		if errors.As(err, &stopped) {
-			fmt.Printf("🛑 Step %d refused before sending: the run has spent $%.4f of $%.2f,\n", step, stopped.CurrentSpend, stopped.Limit)
-			fmt.Printf("   not enough for another call. The agent stops here.\n\n")
+			// Either limit can stop the run first: the cost limit when the
+			// replies are long, and the call limit when they're short.
+			if stopped.MaxCallsReached {
+				fmt.Printf("🛑 Step %d refused before sending: the run has made all %d of its calls.\n", step, stopped.MaxCalls)
+				fmt.Printf("   The agent stops here.\n\n")
+			} else {
+				fmt.Printf("🛑 Step %d refused before sending: the run has spent $%.4f of $%.2f,\n", step, stopped.CurrentSpend, stopped.Limit)
+				fmt.Printf("   not enough for another call. The agent stops here.\n\n")
+			}
 			break
 		}
 		if err != nil {
