@@ -169,3 +169,5 @@ Call `otellix.SetSemanticConventions(otellix.SemConvGenAI)`, or set `OTELLIX_SEM
 ## 🤝 Contributing
 We love stars and contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md).
 Licensed under **MIT**.
+
+Created by [Oluwasegun Ige](https://oluwasegunige.com).
