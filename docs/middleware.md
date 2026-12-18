@@ -1,6 +1,6 @@
 # Middleware & Identity
 
-Tracking costs is only useful if you know **who** is spending the money. Otellix provides HTTP middleware for **Gin**, **Echo** and **Fiber** that reads the user and project from each incoming request and puts them on the request context. Every `otellix.Trace()` and `otellix.TraceStream()` call made while handling that request is then attributed automatically. You don't have to pass IDs through your code.
+Tracking costs is only useful if you know **who** is spending the money. Otellix provides HTTP middleware for **Gin**, **Echo** and **Fiber** that reads the user and project from each incoming request and puts them on the request context. Every `otellix.Trace()` and `otellix.TraceStream()` call made while handling that request is then attributed automatically. You don't have to pass IDs through your code. A plain [`net/http`](#nethttp) server doesn't need Otellix middleware: a small handler wrapper does the same job.
 
 > This guide covers the HTTP side. For how attribution works in general (precedence, metrics, finding calls with no user, `UnattributedLimit`), see [Cost Attribution](attribution.md). **If you enforce budgets, also read [Verified Identity & Budgets](verified-identity.md):** budgets only apply limits to IDs the middleware has verified.
 
@@ -296,6 +296,55 @@ Or verify the JWT with `otellixfiber.WithVerifiedJWT(keyFunc, opts...)`, as for 
 
 - `http.route` is the matched route pattern (e.g. `/users/:id`), recorded after your handler runs. That's the point at which Fiber knows the final route.
 - If your handler returns an error, `http.status_code` is taken from it: a `*fiber.Error` gives its code (e.g. `fiber.ErrNotFound` gives 404), and any other error gives 500. That's the status Fiber's error handler sends.
+
+---
+
+## net/http
+
+A plain `net/http` server needs no Otellix middleware: put the user on the request context with `otellix.ContextWithUnverifiedUser`, then call `otellix.Trace` with `r.Context()`.
+
+```go
+import (
+    "net/http"
+
+    "github.com/oluwajubelo1/otellix"
+    "github.com/oluwajubelo1/otellix/providers"
+)
+
+func withUser(next http.Handler) http.Handler {
+    return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        // A header is set by the caller, so the ID is unverified: calls are
+        // attributed to it, but budgets won't apply limits to it. Identity
+        // your auth has verified goes in otellix.ContextWithUser instead.
+        ctx := otellix.ContextWithUnverifiedUser(r.Context(), r.Header.Get("X-User-ID"))
+        next.ServeHTTP(w, r.WithContext(ctx))
+    })
+}
+
+mux := http.NewServeMux()
+mux.HandleFunc("GET /joke", func(w http.ResponseWriter, r *http.Request) {
+    // No WithUserID: Trace reads the user from the request context.
+    _, err := otellix.Trace(r.Context(), provider, providers.CallParams{
+        Model:    "gpt-4o",
+        Messages: []providers.Message{{Role: "user", Content: "Tell me a joke about SREs."}},
+    }, otellix.WithFeatureID("joke-generator"))
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusInternalServerError)
+        return
+    }
+})
+
+http.ListenAndServe(":8080", withUser(mux))
+```
+
+[`examples/net-http`](https://github.com/oluwajubelo1/otellix/tree/main/examples/net-http) is a complete server that runs without an API key:
+
+```bash
+go run examples/net-http/main.go
+curl -H 'X-User-ID: alice' http://localhost:8080/joke
+```
+
+The terminal summary then shows `user: alice`. For identity your auth has verified, call `otellix.ContextWithUser` from that step instead, so budgets apply limits to it; see [Verified Identity & Budgets](verified-identity.md). The `middleware` package has no `net/http` middleware because the wrapper above is all a plain server needs.
 
 ---
 
