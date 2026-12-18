@@ -60,7 +60,7 @@ Some points to note:
 - **Span names change only in GenAI mode.** In the other modes, a filter such as `name = "llm.call"` keeps working.
 - `SetSemanticConventions` takes precedence over `OTELLIX_SEMCONV`. Otellix reads the variable once, the first time it records a call.
 - The variable's value can be in any case, and spaces around it are ignored. Otellix reports an unknown value, such as `genai`, through the [OpenTelemetry error handler](https://pkg.go.dev/go.opentelemetry.io/otel#SetErrorHandler) and records both sets of names. If you pass an unknown value to `SetSemanticConventions`, Otellix reports it the same way and keeps the mode it had.
-- The setting applies to all of Otellix's spans and metrics: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin, Echo and Fiber middleware](middleware.md#what-gets-recorded-on-the-request-span) set on request spans.
+- The setting applies to all of Otellix's spans and metrics: `Trace`, `TraceStream`, the [SDK middleware](sdk-middleware.md), the [LangChainGo handler](integrations.md) and the identity attributes the [Gin, Echo and Fiber middleware](middleware.md#what-gets-recorded-on-the-request-span) set on request spans. The span of an [agent run](agent-runs.md) has no original names, so it records the same names in every mode, apart from its user and project: see [A run's span](#a-runs-span).
 
 ## What a span records
 
@@ -98,6 +98,22 @@ This table lists each original name, the name Otellix records in its place under
 
 On a call's span, Otellix leaves out a `gen_ai.*` or `otellix.*` attribute rather than record an empty value. For example, a call with no user has no `user.id`. The original names keep their old behaviour, so `llm.user_id` is still recorded as an empty string.
 
+### A run's span
+
+An [agent run](agent-runs.md) has a span of its own, the parent of its calls' spans. It's an `internal` span named `invoke_agent` and the agent's name, such as `invoke_agent support-agent`, as the conventions name the run of an agent in your own process. It came after the original names, so it records these names in every mode:
+
+| Name | Notes |
+| --- | --- |
+| `gen_ai.operation.name` | `invoke_agent` |
+| `gen_ai.agent.name` | The agent's name |
+| `gen_ai.agent.invocation.root` | `true` on a run that isn't part of another run. Left out on sub-runs, as the conventions ask. |
+| `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` | The tokens of the run's calls, sub-runs' included. Input tokens include cached tokens, as on calls' spans. |
+| `otellix.cost.usd` | What the run's calls cost, sub-runs' included |
+| `otellix.run.id`, `otellix.run.limit.usd`, `otellix.run.max_calls`, `otellix.run.calls` | The run's ID, its limits, and how many calls it made |
+| `error.type` | `run_limit`, when one of the run's limits stopped a call |
+
+Only its user and project follow the mode, under the same names as on its calls' spans. See [What the trace shows](agent-runs.md#what-the-trace-shows).
+
 ### Span events
 
 An event is a timestamped note on a span. An event has one name, so in the default mode events keep their original names and carry both sets of attributes.
@@ -108,6 +124,8 @@ An event is a timestamped note on a span. An event has one name, so in the defau
 | `budget.aborted` | `otellix.budget.aborted` | (none) |
 | `llm.anomaly` | `otellix.anomaly` | `llm.anomaly.key`, `.current_cost`, `.average_cost`, `.multiplier` and `.threshold` → the same under `otellix.anomaly.` |
 | `llm.start`, `llm.end` (LangChainGo) | `otellix.langchaingo.start`, `otellix.langchaingo.end` | `llm.prompt_count` → `otellix.prompt_count`, `llm.message_count` → `otellix.message_count` |
+
+`budget.aborted` also marks a stream that an [agent run](agent-runs.md)'s limit cut off. When a run's limit stops a call, the run's span gets an `exception` event, OpenTelemetry's standard event for an error, in every mode.
 
 ### Provider names
 
@@ -283,6 +301,8 @@ gen_ai.usage.input_tokens - gen_ai.usage.cache_read.input_tokens - gen_ai.usage.
 ## Cost
 
 The GenAI conventions don't have an attribute for cost yet. OpenTelemetry is discussing one in [open-telemetry/semantic-conventions-genai#443](https://github.com/open-telemetry/semantic-conventions-genai/pull/443). Until a name is agreed, Otellix records cost as `otellix.cost.usd` on spans, and on the `otellix.client.inference.cost.usd` metric, in US dollars, worked out from its [pricing table](providers.md).
+
+The span of an [agent run](agent-runs.md) records `otellix.cost.usd` too, as the total of its calls. So to add up what calls cost from their spans, use only spans whose `gen_ai.operation.name` is `chat` or `generate_content`, or a run's cost is counted twice. The metric is unaffected: a run records no metrics of its own.
 
 ## Moving from `llm.*` to `gen_ai.*`
 

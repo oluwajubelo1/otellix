@@ -2,6 +2,7 @@ package langchaingo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/oluwajubelo1/otellix"
 	"github.com/tmc/langchaingo/llms"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -202,5 +204,57 @@ func TestHandlerRecordsGenAIConventionNames(t *testing.T) {
 				t.Errorf("span events %v, want one otellix.langchaingo.end", events)
 			}
 		})
+	}
+}
+
+func TestHandlerRecordsCallsInARunOnTheirOwnSpans(t *testing.T) {
+	exporter := &memoryExporter{}
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	otel.SetTracerProvider(tp)
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	ctx, run := otellix.StartRun(context.Background(), "researcher")
+	h := NewOtellixHandler(WithProvider("openai"), WithModel("gpt-4o"))
+	h.HandleLLMGenerateContentStart(ctx, []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hi")})
+	h.HandleLLMGenerateContentEnd(ctx, &llms.ContentResponse{
+		Choices: []*llms.ContentChoice{{
+			GenerationInfo: map[string]any{"PromptTokens": 10, "CompletionTokens": 5},
+		}},
+	})
+	h.HandleLLMError(ctx, errors.New("model unavailable"))
+	run.End()
+
+	if len(exporter.spans) != 3 {
+		t.Fatalf("expected 3 exported spans, a call, a failed call and the run, got %d", len(exporter.spans))
+	}
+	call, failed, runSpan := exporter.spans[0], exporter.spans[1], exporter.spans[2]
+	for _, sp := range []sdktrace.ReadOnlySpan{call, failed} {
+		if sp.Name() != "llm.call" || sp.Parent().SpanID() != runSpan.SpanContext().SpanID() {
+			t.Errorf("span %q isn't an llm.call child of the run's span", sp.Name())
+		}
+	}
+	got := map[string]string{}
+	for _, kv := range call.Attributes() {
+		got[string(kv.Key)] = kv.Value.Emit()
+	}
+	if got["llm.input_tokens"] != "10" || got["gen_ai.operation.name"] != "chat" {
+		t.Errorf("the call's span records %v, want its tokens and the chat operation", got)
+	}
+	if failed.Status().Code != codes.Error || len(failed.Events()) != 1 {
+		t.Errorf("the failed call's span has status %v and events %v, want an error", failed.Status(), failed.Events())
+	}
+
+	// The run's span still describes the run, with no event or attribute
+	// from its calls.
+	for _, kv := range runSpan.Attributes() {
+		if string(kv.Key) == "gen_ai.operation.name" && kv.Value.Emit() != "invoke_agent" {
+			t.Errorf("the run's span has gen_ai.operation.name %q, want invoke_agent", kv.Value.Emit())
+		}
+		if string(kv.Key) == "llm.provider" || string(kv.Key) == "error.type" {
+			t.Errorf("the run's span has %s, from a call", kv.Key)
+		}
+	}
+	if len(runSpan.Events()) != 0 {
+		t.Errorf("the run's span has events %v, want none", runSpan.Events())
 	}
 }

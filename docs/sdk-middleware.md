@@ -138,6 +138,10 @@ The same applies to `*otellix.UnpricedModelError` (see [Unpriced Models](unprice
 
 `FallbackDowngrade` works too: the middleware rewrites the `model` field of the request the SDK sends to `FallbackModel`, leaving the rest of the request as it was. The response then comes from the cheaper model, so `resp.Model` shows which one answered.
 
+### Agent runs
+
+Pass the context of an [agent run](agent-runs.md) to the SDK's call, such as `client.Messages.New(ctx, params)`, and the call counts towards the run. A call over the run's limits is stopped like one over a budget: the SDK call returns the `*otellix.RunLimitError`, and the request is never sent or retried. Each attempt the SDK makes counts as one of the run's calls: see [Errors and retries](#errors-and-retries).
+
 ### How the estimate is made
 
 The middleware reads the request body to estimate the call before it's sent:
@@ -149,7 +153,7 @@ The middleware reads the request body to estimate the call before it's sent:
 
 ## Streaming
 
-Streamed calls are traced as the SDK reads them. Each event passes through Otellix before the SDK sees it, so a stream that runs over budget is **cut off mid-stream**: the SDK stream stops, and `stream.Err()` returns the `BudgetExceededError`.
+Streamed calls are traced as the SDK reads them. Each event passes through Otellix before the SDK sees it, so a stream that runs over budget is **cut off mid-stream**: the SDK stream stops, and `stream.Err()` returns the `BudgetExceededError`. A stream that runs past what its [agent run](agent-runs.md) can cover is cut off the same way, and `stream.Err()` returns the `*otellix.RunLimitError`.
 
 Usage that comes after the text, such as the Chat Completions usage chunk or Anthropic's `message_delta`, is charged when the stream ends rather than checked, since there's no text left to stop. The SDK reads it, and the stream ends without an error, even if the usage takes the call over a limit. The next call is checked against it.
 
@@ -196,9 +200,9 @@ A call whose cost was estimated, rather than reported by the provider, has `llm.
 | Call succeeds | The response, unchanged | A successful span with tokens and cost |
 | Provider returns an error status (400, 429, 500, ...) | The SDK's own `*openai.Error` / `*anthropic.Error` | An error span; nothing charged |
 | Network error | The network error | An error span; the SDK retries as usual |
-| Budget, identity, unpriced model or anomaly block | Otellix's error, e.g. `*otellix.BudgetExceededError` or `*otellix.UnattributedCallError` | No span; not sent, not retried |
+| Budget, run limit, identity, unpriced model or anomaly block | Otellix's error, e.g. `*otellix.BudgetExceededError`, `*otellix.RunLimitError` or `*otellix.UnattributedCallError` | No span; not sent, not retried |
 
-The SDK retries some failures, such as 429 and 500 responses. The middleware runs once per attempt, so each attempt gets its own span, and only the attempt that succeeds is charged.
+The SDK retries some failures, such as 429 and 500 responses. The middleware runs once per attempt, so each attempt gets its own span, and only the attempt that succeeds is charged. In an [agent run](agent-runs.md), each attempt counts as one of the run's calls.
 
 ---
 

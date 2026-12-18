@@ -225,13 +225,18 @@ func (c *Config) identityError() error {
 // check when BudgetConfig.EstimatedOutputTokens is unset.
 const defaultEstimatedOutputTokens = 500
 
-// estimatedOutputTokens returns the output tokens the pre-call check assumes for params.
+// estimatedOutputTokens returns the output tokens the pre-call check assumes
+// for params. A nil config, as for a call checked only against its run's
+// limits, assumes the defaults.
 func (c *BudgetConfig) estimatedOutputTokens(params providers.CallParams) int64 {
 	maxTokens := int64(params.MaxTokens)
-	if c.ReserveWorstCase && maxTokens > 0 {
-		return maxTokens
+	var n int64
+	if c != nil {
+		if c.ReserveWorstCase && maxTokens > 0 {
+			return maxTokens
+		}
+		n = c.EstimatedOutputTokens
 	}
-	n := c.EstimatedOutputTokens
 	if n <= 0 {
 		n = defaultEstimatedOutputTokens
 	}

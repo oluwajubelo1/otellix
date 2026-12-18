@@ -58,6 +58,8 @@ A unique feature of Otellix is the ability to **abort a stream mid-flight** if a
 4.  **If budget is hit**: with `FallbackBlock`, Otellix closes the underlying provider stream and returns a `BudgetExceededError`. With `FallbackNotify` or `FallbackDowngrade`, the stream carries on, since it can't change model part way. Either way, Otellix calls the budget's `OnExceeded`, if it's set, unless it already did when the stream started. See [Reacting to calls over a limit](budget-guardrails.md#reacting-to-calls-over-a-limit).
 5.  **When the stream ends**, at `io.EOF`, on an error, or on `Close()`: the actual cost is recorded and the reservations released. A stream that fails part way is charged for what it streamed, and its span is marked as an error. Call `defer stream.Close()` too, in case you stop reading early.
 
+In an [agent run](agent-runs.md), the run's limits are checked too, before the budget's. When a stream's cost runs past what its run can cover, Otellix closes the stream, whatever the budget's `FallbackAction`, and `Recv` returns the event that went over with a `*otellix.RunLimitError`. See [Agent Runs](agent-runs.md#streams).
+
 ### Why this matters:
 Traditional SDKs only track costs *after* the stream finishes. A single malicious or long-running prompt can cost significantly more than the user’s daily limit before you have a chance to stop it. Otellix stops the leak **before it happens**.
 

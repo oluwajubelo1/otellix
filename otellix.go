@@ -75,7 +75,9 @@ func SetupDevConsole() func() {
 
 // RegisterDevPrinter enables the human-readable stdout printer without
 // setting up an OTel trace exporter. Useful when you already have your
-// own TracerProvider configured.
+// own TracerProvider configured. It prints a summary of each call, and of
+// each run when it ends.
 func RegisterDevPrinter() {
 	devPrinter = defaultDevPrinter
+	devRunPrinter = printRun
 }

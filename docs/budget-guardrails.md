@@ -9,6 +9,7 @@ Related guides:
 - [Budget Reservations & Cost Estimates](budget-reservations.md): how concurrent calls are kept within a limit, and how a call's cost is estimated.
 - [Unpriced Models](unpriced-models.md): making sure models with no price still count.
 - [Verified Identity & Budgets](verified-identity.md): why limits only apply to verified user and project IDs.
+- [Agent Runs](agent-runs.md): limits on what one task of an agent costs, and how many calls it makes, to stop an agent stuck in a loop.
 
 ---
 
@@ -144,14 +145,15 @@ For `otellix.Trace`:
 2. If a limit would depend on a user or project ID that wasn't verified, such as one from an unverified JWT or a header, it returns an `UnverifiedIdentityError`. See [Verified Identity & Budgets](verified-identity.md). If `PerUserLimit` is set and the call has no user, it returns an `UnattributedCallError`, unless `UnattributedLimit` is set. See [Calls with no user](#calls-with-no-user).
 3. If the model has no price and `UnpricedModel` is `UnpricedBlock`, it returns an `UnpricedModelError`. See [Unpriced Models](unpriced-models.md).
 4. It estimates the call's cost from the length of the prompt and the expected output (500 tokens by default, capped at `MaxTokens`). See [Cost estimates](budget-reservations.md#how-the-estimate-is-worked-out).
-5. It checks each limit that applies:
+5. If the call is part of an [agent run](agent-runs.md), it checks the run's limits on cost and on calls. If the call doesn't fit, it returns a `*RunLimitError`, whatever the `FallbackAction`, and goes no further. See [Runs with budgets](agent-runs.md#runs-with-budgets).
+6. It checks each of the budget's limits that applies:
    - the user's `PerUserLimit`, or `UnattributedLimit` if there's no user;
    - the project's `PerProjectLimit`, if there's a project.
 
    A limit is exceeded if *current spend + estimate > limit*. Current spend includes calls still in flight.
-6. If every limit has room, it **reserves** the estimate against them in the same atomic step, so calls made at the same time can't all slip through. See [Budget Reservations](budget-reservations.md).
-7. If any limit is exceeded, the `FallbackAction` runs, and Otellix calls [`OnExceeded`](#reacting-to-calls-over-a-limit) if it's set.
-8. If the call goes ahead, its **actual** cost is recorded against the user (or the unattributed budget) and the project, and the reservation is released.
+7. If every limit has room, it **reserves** the estimate against them in the same atomic step, so calls made at the same time can't all slip through. See [Budget Reservations](budget-reservations.md).
+8. If any limit is exceeded, the `FallbackAction` runs, and Otellix calls [`OnExceeded`](#reacting-to-calls-over-a-limit) if it's set.
+9. If the call goes ahead, its **actual** cost is recorded against the user (or the unattributed budget), the project and its run, if it's part of one, and the reservation is released.
 
 For `otellix.TraceStream`, see [Streaming](#real-time-streaming-cutoff) below.
 
