@@ -8,7 +8,7 @@ Otellix is designed to be provider-agnostic. It wraps existing SDKs and provides
 
 | Provider | Models Supported | Notes |
 | --- | --- | --- |
-| **OpenAI** | `gpt-5.5`, `gpt-5.4`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4.1*`, `gpt-4-turbo`, `gpt-4`, `gpt-3.5-turbo`, `o3`, `o3-mini`, `o3-pro`, `o4-mini`, `o1`, `o1-mini`, `o1-pro`, `gpt-oss-120b`, `gpt-oss-20b` | Uses `openai-go`. Automatically tracks cached tokens. |
+| **OpenAI** | `gpt-6.3-astra`, `gpt-6.2-astra`/`sol`, `gpt-6.1-sol`/`terra`, `gpt-6-astra`/`sol`/`luna`, their `-healthcare` variants, `gpt-5.6-sol`/`terra`/`luna`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4`, `gpt-5.4-pro`/`mini`/`nano`, `gpt-5.3-codex`, `gpt-5.2`, `gpt-5.2-pro`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4o`, `gpt-4o-mini`, `gpt-4.1*`, `gpt-4-turbo`, `gpt-4`, `gpt-3.5-turbo`, `o3`, `o3-mini`, `o3-pro`, `o4-mini`, `o1`, `o1-mini`, `o1-pro`, `gpt-oss-120b`, `gpt-oss-20b` | Uses `openai-go`. Automatically tracks cached tokens. |
 | **Anthropic** | `claude-opus-5.5`, `claude-opus-5`, `claude-opus-4.5`–`4.8`, `claude-opus-4.1`, `claude-opus-4`, `claude-sonnet-5.5`, `claude-sonnet-5`, `claude-sonnet-4.5`/`4.6`, `claude-3-7-sonnet`, `claude-haiku-5.5`, `claude-haiku-4.5`, `claude-haiku-3.5`, `claude-3-haiku`, `claude-fable-5.2`/`5.1`/`5`, `claude-mythos-5.2`/`5.1`/`5` | Uses `anthropic-sdk-go`. Tracks prompt caching. |
 | **Google Gemini**| `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.1-pro`, `gemini-3-pro`, `gemini-3-flash`, `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-1.5-pro`, `gemini-1.5-flash` | Uses `google-genai`. |
 | **Ollama** | Any (Llama 3, Mistral, Phi-3, etc.) | High-performance, zero-dependency NDJSON streaming. |
@@ -120,6 +120,8 @@ otellix.RegisterModel("openai", "custom-model-v1", otellix.PricingEntry{
 ### Prices that depend on prompt length
 
 Some models charge more when a prompt is long. Claude Haiku 5.5, for example, costs $0.10 per million input tokens for a prompt of up to 100,000 tokens, and $0.50 above that. Its output costs more too, $2.50 per million instead of $0.50. Otellix's built-in price for Haiku 5.5 already does this.
+
+OpenAI's newer models, from `gpt-5.4` on, do the same above 272,000 prompt tokens: `gpt-5.4`'s input goes from $2.50 to $5 per million, and its output from $15 to $22.50. OpenAI's mini, nano and older models have one price at any length. Otellix's built-in OpenAI prices follow OpenAI's pricing page.
 
 For a model you register yourself, put the higher prices in `LongPrompt`:
 

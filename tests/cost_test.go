@@ -96,6 +96,63 @@ func TestCalculateCost(t *testing.T) {
 			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 0, CacheWriteTokens: 0},
 			wantCost: (1000.0*0.30 + 500.0*1.20) / 1_000_000,
 		},
+		{
+			name:     "openai/gpt-5.4-mini",
+			provider: "openai",
+			model:    "gpt-5.4-mini",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*0.75 + 500.0*4.50 + 200.0*0.075) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-5.4-nano",
+			provider: "openai",
+			model:    "gpt-5.4-nano",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*0.20 + 500.0*1.25 + 200.0*0.02) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-4.1",
+			provider: "openai",
+			model:    "gpt-4.1",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*2.0 + 500.0*8.0 + 200.0*0.50) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-4.1-mini",
+			provider: "openai",
+			model:    "gpt-4.1-mini",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*0.40 + 500.0*1.60 + 200.0*0.10) / 1_000_000,
+		},
+		{
+			// OpenAI lists no cached-input price for pro models.
+			name:     "openai/gpt-5.5-pro charges cached tokens as input",
+			provider: "openai",
+			model:    "gpt-5.5-pro",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*30.0 + 500.0*180.0 + 200.0*30.0) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-6.3-astra",
+			provider: "openai",
+			model:    "gpt-6.3-astra",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*8.0 + 500.0*40.0 + 200.0*0.40) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-5.6-terra",
+			provider: "openai",
+			model:    "gpt-5.6-terra",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*2.0 + 500.0*12.0 + 200.0*0.20) / 1_000_000,
+		},
+		{
+			name:     "openai/gpt-5.1",
+			provider: "openai",
+			model:    "gpt-5.1",
+			result:   providers.CallResult{InputTokens: 1000, OutputTokens: 500, CacheReadTokens: 200},
+			wantCost: (1000.0*1.25 + 500.0*10.0 + 200.0*0.125) / 1_000_000,
+		},
 		// --- Anthropic newer ---
 		{
 			name:     "anthropic/claude-sonnet-5",
@@ -400,6 +457,48 @@ func TestCalculateCostLongPrompt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := otellix.CalculateCost("anthropic", "claude-haiku-5-5", tt.result)
+			if diff := got - tt.wantCost; diff > 1e-12 || diff < -1e-12 {
+				t.Errorf("CalculateCost = %.12f, want %.12f", got, tt.wantCost)
+			}
+		})
+	}
+
+	// OpenAI's newer models charge long-context prices, for every token,
+	// once a request has more than 272,000 prompt tokens, cached ones included.
+	openAITests := []struct {
+		name     string
+		model    string
+		result   providers.CallResult
+		wantCost float64
+	}{
+		{
+			name:     "gpt-5.4 prompt of exactly 272,000 tokens pays the standard prices",
+			model:    "gpt-5.4",
+			result:   providers.CallResult{InputTokens: 200_000, OutputTokens: 1000, CacheReadTokens: 72_000},
+			wantCost: (200_000*2.50 + 1000*15.0 + 72_000*0.25) / 1_000_000,
+		},
+		{
+			name:     "gpt-5.4 cached tokens count towards the prompt's length",
+			model:    "gpt-5.4",
+			result:   providers.CallResult{InputTokens: 200_000, OutputTokens: 1000, CacheReadTokens: 72_001},
+			wantCost: (200_000*5.0 + 1000*22.50 + 72_001*0.50) / 1_000_000,
+		},
+		{
+			name:     "gpt-6-luna long prompt pays the higher prices for output too",
+			model:    "gpt-6-luna",
+			result:   providers.CallResult{InputTokens: 300_000, OutputTokens: 2000},
+			wantCost: (300_000*0.20 + 2000*0.75) / 1_000_000,
+		},
+		{
+			name:     "gpt-4o has no long-context prices",
+			model:    "gpt-4o",
+			result:   providers.CallResult{InputTokens: 300_000, OutputTokens: 2000},
+			wantCost: (300_000*2.50 + 2000*10.0) / 1_000_000,
+		},
+	}
+	for _, tt := range openAITests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := otellix.CalculateCost("openai", tt.model, tt.result)
 			if diff := got - tt.wantCost; diff > 1e-12 || diff < -1e-12 {
 				t.Errorf("CalculateCost = %.12f, want %.12f", got, tt.wantCost)
 			}
