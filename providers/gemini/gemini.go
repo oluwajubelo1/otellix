@@ -98,6 +98,9 @@ func (p *Provider) Call(ctx context.Context, params providers.CallParams) (provi
 		Model:       model,
 		RawResponse: resp,
 	}
+	if resp.ModelVersion != "" {
+		result.Model = resp.ModelVersion
+	}
 
 	if resp.UsageMetadata != nil {
 		result.InputTokens, result.OutputTokens, result.CacheReadTokens = tokenCounts(resp.UsageMetadata)

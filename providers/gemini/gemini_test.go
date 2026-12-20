@@ -16,6 +16,7 @@ import (
 
 func TestGeminiCall(t *testing.T) {
 	client := providertest.NewMockClient(providertest.NewJSONResponse(http.StatusOK, map[string]interface{}{
+		"modelVersion":  "gemini-2.0-flash-001",
 		"usageMetadata": map[string]int{"promptTokenCount": 10, "candidatesTokenCount": 20},
 		"candidates":    []map[string]interface{}{{"content": map[string]interface{}{"parts": []map[string]string{{"text": "Hello world"}}}}},
 	}), nil)
@@ -35,6 +36,9 @@ func TestGeminiCall(t *testing.T) {
 		t.Fatalf("Call failed: %v", err)
 	}
 
+	if result.Model != "gemini-2.0-flash-001" {
+		t.Errorf("Model = %q, want response version gemini-2.0-flash-001", result.Model)
+	}
 	if result.InputTokens != 10 || result.OutputTokens != 20 {
 		t.Errorf("Unexpected tokens: %+v", result)
 	}
@@ -69,6 +73,10 @@ func TestGeminiCallCountsCachedThinkingAndToolTokens(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Call failed: %v", err)
+	}
+
+	if result.Model != "gemini-2.5-flash" {
+		t.Errorf("Model = %q, want requested model when modelVersion is missing", result.Model)
 	}
 
 	// 1000 prompt tokens, 800 of them cached, plus 30 from tool results.
