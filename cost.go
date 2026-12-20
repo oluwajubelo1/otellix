@@ -23,8 +23,9 @@ type PricingEntry struct {
 
 	// LongPrompt holds the prices for calls whose prompt is longer than
 	// LongPrompt.AbovePromptTokens, for a model that charges more for long
-	// prompts. Claude Haiku 5.5 does above 100,000 tokens. Leave it unset
-	// for a model whose prices don't depend on prompt length.
+	// prompts. Claude Haiku 5.5 does above 100,000 tokens, and OpenAI's newer
+	// models above 272,000. Leave it unset for a model whose prices don't
+	// depend on prompt length.
 	LongPrompt LongPromptPricing
 }
 
@@ -40,11 +41,28 @@ type LongPromptPricing struct {
 	CacheWritePricePerMToken float64
 }
 
+// openAILongPrompt returns an OpenAI model's prices for requests with more
+// than 272,000 prompt tokens, cached input included, which OpenAI charges
+// at long-context rates, every token of the request.
+func openAILongPrompt(input, output, cacheRead, cacheWrite float64) LongPromptPricing {
+	return LongPromptPricing{
+		AbovePromptTokens:        272_000,
+		InputPricePerMToken:      input,
+		OutputPricePerMToken:     output,
+		CacheReadPricePerMToken:  cacheRead,
+		CacheWritePricePerMToken: cacheWrite,
+	}
+}
+
 // pricingTable holds the default pricing keyed by "provider/model".
 // Protected by pricingMu for concurrent RegisterModel calls.
-// Prices are USD per 1 million tokens. Anthropic's were checked against
-// its pricing page in December 2026, the others in July–August 2026.
-// CacheWritePricePerMToken is the price of a 5-minute cache write.
+// Prices are USD per 1 million tokens, at each provider's standard rates.
+// Anthropic's and OpenAI's were checked against their pricing pages in
+// December 2026, the others in July–August 2026. OpenAI's older models that
+// its page no longer lists keep their earlier prices.
+// CacheWritePricePerMToken is the price of a 5-minute cache write. OpenAI
+// lists cache writes for some models only, at 30 minutes or 12 hours, so
+// those models have the 30-minute price, and the others their input price.
 var (
 	pricingMu    sync.RWMutex
 	pricingTable = map[string]PricingEntry{
@@ -86,18 +104,46 @@ var (
 		},
 
 		// --- OpenAI ---
-		"openai/gpt-5.5":       {InputPricePerMToken: 5.0, OutputPricePerMToken: 30.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 5.0},
-		"openai/gpt-5.5-pro":   {InputPricePerMToken: 30.0, OutputPricePerMToken: 180.0, CacheReadPricePerMToken: 3.0, CacheWritePricePerMToken: 30.0},
-		"openai/gpt-5.4":       {InputPricePerMToken: 2.50, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.25, CacheWritePricePerMToken: 2.50},
-		"openai/gpt-5.4-mini":  {InputPricePerMToken: 0.30, OutputPricePerMToken: 1.50, CacheReadPricePerMToken: 0.03, CacheWritePricePerMToken: 0.30},
-		"openai/gpt-5.4-nano":  {InputPricePerMToken: 0.10, OutputPricePerMToken: 0.50, CacheReadPricePerMToken: 0.01, CacheWritePricePerMToken: 0.10},
+		// Above 272,000 prompt tokens, cached input included, OpenAI charges every
+		// token of a request to the models with LongPrompt at their long rates.
+		"openai/gpt-6.3-astra":            {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.40, CacheWritePricePerMToken: 10.0, LongPrompt: openAILongPrompt(16.0, 60.0, 0.80, 20.0)},
+		"openai/gpt-6.3-astra-healthcare": {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.40, CacheWritePricePerMToken: 10.0, LongPrompt: openAILongPrompt(16.0, 60.0, 0.80, 20.0)},
+		"openai/gpt-6.2-astra":            {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.40, CacheWritePricePerMToken: 10.0, LongPrompt: openAILongPrompt(16.0, 60.0, 0.80, 20.0)},
+		"openai/gpt-6.2-astra-healthcare": {InputPricePerMToken: 8.0, OutputPricePerMToken: 40.0, CacheReadPricePerMToken: 0.40, CacheWritePricePerMToken: 10.0, LongPrompt: openAILongPrompt(16.0, 60.0, 0.80, 20.0)},
+		"openai/gpt-6.2-sol":              {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(4.0, 15.0, 0.20, 5.0)},
+		"openai/gpt-6.2-sol-healthcare":   {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(4.0, 15.0, 0.20, 5.0)},
+		"openai/gpt-6.1-sol":              {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(4.0, 15.0, 0.20, 5.0)},
+		"openai/gpt-6.1-sol-healthcare":   {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 2.0, LongPrompt: openAILongPrompt(4.0, 15.0, 0.20, 4.0)},
+		"openai/gpt-6.1-terra":            {InputPricePerMToken: 1.0, OutputPricePerMToken: 5.0, CacheReadPricePerMToken: 0.05, CacheWritePricePerMToken: 1.25, LongPrompt: openAILongPrompt(2.0, 7.50, 0.10, 2.50)},
+		"openai/gpt-6.1-terra-healthcare": {InputPricePerMToken: 1.0, OutputPricePerMToken: 5.0, CacheReadPricePerMToken: 0.05, CacheWritePricePerMToken: 1.25, LongPrompt: openAILongPrompt(2.0, 7.50, 0.10, 2.50)},
+		"openai/gpt-6-astra":              {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 1.0, CacheWritePricePerMToken: 12.50, LongPrompt: openAILongPrompt(20.0, 75.0, 2.0, 25.0)},
+		"openai/gpt-6-astra-healthcare":   {InputPricePerMToken: 10.0, OutputPricePerMToken: 50.0, CacheReadPricePerMToken: 1.0, CacheWritePricePerMToken: 10.0, LongPrompt: openAILongPrompt(20.0, 75.0, 2.0, 20.0)},
+		"openai/gpt-6-sol":                {InputPricePerMToken: 2.0, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(4.0, 15.0, 0.40, 5.0)},
+		"openai/gpt-6-luna":               {InputPricePerMToken: 0.10, OutputPricePerMToken: 0.50, CacheReadPricePerMToken: 0.01, CacheWritePricePerMToken: 0.125, LongPrompt: openAILongPrompt(0.20, 0.75, 0.02, 0.25)},
+		"openai/gpt-6-luna-healthcare":    {InputPricePerMToken: 0.10, OutputPricePerMToken: 0.50, CacheReadPricePerMToken: 0.01, CacheWritePricePerMToken: 0.125, LongPrompt: openAILongPrompt(0.20, 0.75, 0.02, 0.25)},
+		"openai/gpt-5.6-sol":              {InputPricePerMToken: 5.0, OutputPricePerMToken: 30.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 6.25, LongPrompt: openAILongPrompt(10.0, 45.0, 1.0, 12.50)},
+		"openai/gpt-5.6-terra":            {InputPricePerMToken: 2.0, OutputPricePerMToken: 12.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(4.0, 18.0, 0.40, 5.0)},
+		"openai/gpt-5.6-luna":             {InputPricePerMToken: 0.20, OutputPricePerMToken: 1.20, CacheReadPricePerMToken: 0.02, CacheWritePricePerMToken: 0.25, LongPrompt: openAILongPrompt(0.40, 1.80, 0.04, 0.50)},
+		// OpenAI lists no cached-input price for its pro models (gpt-5.5-pro,
+		// gpt-5.4-pro and gpt-5.2-pro), so their cached tokens are charged as input.
+		"openai/gpt-5.5":       {InputPricePerMToken: 5.0, OutputPricePerMToken: 30.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 5.0, LongPrompt: openAILongPrompt(10.0, 45.0, 1.0, 10.0)},
+		"openai/gpt-5.5-pro":   {InputPricePerMToken: 30.0, OutputPricePerMToken: 180.0, CacheReadPricePerMToken: 30.0, CacheWritePricePerMToken: 30.0, LongPrompt: openAILongPrompt(60.0, 270.0, 60.0, 60.0)},
+		"openai/gpt-5.4":       {InputPricePerMToken: 2.50, OutputPricePerMToken: 15.0, CacheReadPricePerMToken: 0.25, CacheWritePricePerMToken: 2.50, LongPrompt: openAILongPrompt(5.0, 22.50, 0.50, 5.0)},
+		"openai/gpt-5.4-pro":   {InputPricePerMToken: 30.0, OutputPricePerMToken: 180.0, CacheReadPricePerMToken: 30.0, CacheWritePricePerMToken: 30.0, LongPrompt: openAILongPrompt(60.0, 270.0, 60.0, 60.0)},
+		"openai/gpt-5.4-mini":  {InputPricePerMToken: 0.75, OutputPricePerMToken: 4.50, CacheReadPricePerMToken: 0.075, CacheWritePricePerMToken: 0.75},
+		"openai/gpt-5.4-nano":  {InputPricePerMToken: 0.20, OutputPricePerMToken: 1.25, CacheReadPricePerMToken: 0.02, CacheWritePricePerMToken: 0.20},
+		"openai/gpt-5.3-codex": {InputPricePerMToken: 1.75, OutputPricePerMToken: 14.0, CacheReadPricePerMToken: 0.175, CacheWritePricePerMToken: 1.75},
+		"openai/gpt-5.2":       {InputPricePerMToken: 1.75, OutputPricePerMToken: 14.0, CacheReadPricePerMToken: 0.175, CacheWritePricePerMToken: 1.75},
+		"openai/gpt-5.2-pro":   {InputPricePerMToken: 21.0, OutputPricePerMToken: 168.0, CacheReadPricePerMToken: 21.0, CacheWritePricePerMToken: 21.0},
+		"openai/gpt-5.1":       {InputPricePerMToken: 1.25, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.125, CacheWritePricePerMToken: 1.25},
+		"openai/gpt-4.1":       {InputPricePerMToken: 2.0, OutputPricePerMToken: 8.0, CacheReadPricePerMToken: 0.50, CacheWritePricePerMToken: 2.0},
+		"openai/gpt-4.1-mini":  {InputPricePerMToken: 0.40, OutputPricePerMToken: 1.60, CacheReadPricePerMToken: 0.10, CacheWritePricePerMToken: 0.40},
+		"openai/gpt-4o":        {InputPricePerMToken: 2.50, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 1.25, CacheWritePricePerMToken: 2.50},
+		"openai/gpt-4o-mini":   {InputPricePerMToken: 0.15, OutputPricePerMToken: 0.60, CacheReadPricePerMToken: 0.075, CacheWritePricePerMToken: 0.15},
+		// Older models that OpenAI's pricing page no longer lists.
 		"openai/gpt-5":         {InputPricePerMToken: 1.25, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 0.125, CacheWritePricePerMToken: 1.25},
 		"openai/gpt-5-mini":    {InputPricePerMToken: 0.25, OutputPricePerMToken: 2.0, CacheReadPricePerMToken: 0.025, CacheWritePricePerMToken: 0.25},
 		"openai/gpt-5-nano":    {InputPricePerMToken: 0.05, OutputPricePerMToken: 0.40, CacheReadPricePerMToken: 0.005, CacheWritePricePerMToken: 0.05},
-		"openai/gpt-4o":        {InputPricePerMToken: 2.50, OutputPricePerMToken: 10.0, CacheReadPricePerMToken: 1.25, CacheWritePricePerMToken: 2.50},
-		"openai/gpt-4o-mini":   {InputPricePerMToken: 0.15, OutputPricePerMToken: 0.60, CacheReadPricePerMToken: 0.075, CacheWritePricePerMToken: 0.15},
-		"openai/gpt-4.1":       {InputPricePerMToken: 2.0, OutputPricePerMToken: 8.0, CacheReadPricePerMToken: 0.20, CacheWritePricePerMToken: 2.0},
-		"openai/gpt-4.1-mini":  {InputPricePerMToken: 0.40, OutputPricePerMToken: 1.60, CacheReadPricePerMToken: 0.04, CacheWritePricePerMToken: 0.40},
 		"openai/gpt-4.1-nano":  {InputPricePerMToken: 0.10, OutputPricePerMToken: 0.40, CacheReadPricePerMToken: 0.01, CacheWritePricePerMToken: 0.10},
 		"openai/gpt-4-turbo":   {InputPricePerMToken: 10.0, OutputPricePerMToken: 30.0, CacheReadPricePerMToken: 1.0, CacheWritePricePerMToken: 10.0},
 		"openai/gpt-4":         {InputPricePerMToken: 30.0, OutputPricePerMToken: 60.0, CacheReadPricePerMToken: 3.0, CacheWritePricePerMToken: 30.0},
