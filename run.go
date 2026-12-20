@@ -342,8 +342,27 @@ func (e *RunLimitError) reason() string {
 	if e.MaxCallsReached {
 		return fmt.Sprintf("%s has made %d calls, all it's allowed", run, e.Calls)
 	}
-	return fmt.Sprintf("%s has spent $%.4f of its $%.4f limit, which leaves too little for $%.4f more",
-		run, e.CurrentSpend, e.Limit, e.Estimate)
+	d := usdDecimals(e.CurrentSpend, e.Limit, e.Estimate)
+	return fmt.Sprintf("%s has spent $%.*f of its $%.*f limit, which leaves too little for $%.*f more",
+		run, d, e.CurrentSpend, d, e.Limit, d, e.Estimate)
+}
+
+// usdDecimals returns how many decimal places to show amounts in US dollars
+// with, so that each one above zero has at least two significant digits:
+// four, or more for amounts under a tenth of a cent, up to eight. A stream
+// cut off near its limit needs only a fraction of a cent more, which four
+// places would show as $0.0000. The amounts of one message share a number
+// of places, so they can be compared.
+func usdDecimals(amounts ...float64) int {
+	decimals := 4
+	for _, amount := range amounts {
+		// Rounded to decimals places, amount must come to at least 10 of
+		// the last place, such as $0.0036 at four.
+		for amount > 0 && decimals < 8 && math.Round(amount*math.Pow10(decimals)) < 10 {
+			decimals++
+		}
+	}
+	return decimals
 }
 
 // check returns the error for a call that needs amount more held, and is a
