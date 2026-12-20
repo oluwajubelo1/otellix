@@ -47,6 +47,39 @@ provider := openai.New(option.WithAPIKey("your-key"))
 
 Without `option.WithAPIKey`, the provider reads the key from the `OPENAI_API_KEY` environment variable. The options are those of OpenAI's Go SDK, so `option.WithBaseURL` points the provider at an OpenAI-compatible server.
 
+#### Pro and codex models
+
+OpenAI offers some models only on its Responses API, and the provider uses its Chat Completions API. They include the pro models, such as `gpt-5.4-pro`, and the codex models, such as `gpt-5.3-codex`. A call to one through the provider fails with a 404, wrapped in a `ProviderError`:
+
+```
+This is not a chat model and thus not supported in the v1/chat/completions endpoint.
+```
+
+Call these models with OpenAI's Go SDK instead, with Otellix's [SDK middleware](sdk-middleware.md) on the client. It traces Responses API calls, streamed or not, and charges them and checks them against your budgets like the provider's calls:
+
+```go
+import (
+    "github.com/openai/openai-go"
+    "github.com/openai/openai-go/option"
+    "github.com/openai/openai-go/responses"
+
+    "github.com/oluwajubelo1/otellix"
+    otellixopenai "github.com/oluwajubelo1/otellix/providers/openai"
+)
+
+client := openai.NewClient(
+    option.WithMiddleware(otellixopenai.Middleware(otellix.WithBudgetConfig(budget))),
+)
+
+resp, err := client.Responses.New(ctx, responses.ResponseNewParams{
+    Model:           "gpt-5.4-pro",
+    Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String("Review this design for race conditions: ...")},
+    MaxOutputTokens: openai.Int(2000),
+})
+```
+
+Set `MaxOutputTokens`. A pro model's reasoning is charged as output, at $180 per million tokens for `gpt-5.4-pro`, and it can be long. The budget check before a call assumes 500 output tokens, or `MaxOutputTokens` if that's lower. To make it assume all of `MaxOutputTokens`, set `BudgetConfig.ReserveWorstCase`.
+
 #### OpenAI streams
 
 OpenAI reports a stream's token usage only when the request asks for it, with `stream_options.include_usage`. The provider asks, so OpenAI sends the usage in a last chunk, after the text, and Otellix charges the stream for it, cached tokens included.
