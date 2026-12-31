@@ -141,6 +141,13 @@ func classifyError(model string, err error) error {
 		return &providers.TimeoutError{Provider: "gemini", Model: model, Err: err}
 	}
 
+	// The SDK's error doesn't have the response's headers, so there's no
+	// Retry-After to report.
+	var apiErr genai.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == http.StatusTooManyRequests {
+		return &providers.RateLimitError{Provider: "gemini", Model: model, Err: err}
+	}
+
 	return &providers.ProviderError{
 		Provider: "gemini",
 		Model:    model,

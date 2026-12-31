@@ -125,18 +125,14 @@ func classifyError(model string, err error) error {
 		}
 	}
 
-	// Check for HTTP status-based errors — the Anthropic SDK returns an *apierror.Error.
-	// We check for 429 rate limits via the error message as a pragmatic approach.
-	var httpErr interface {
-		StatusCode() int
-	}
-	if errors.As(err, &httpErr) {
-		if httpErr.StatusCode() == http.StatusTooManyRequests {
-			return &providers.RateLimitError{
-				Provider: "anthropic",
-				Model:    model,
-				Err:      err,
-			}
+	// Check for a rate limit (HTTP 429).
+	var apiErr *anthropicsdk.Error
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests {
+		return &providers.RateLimitError{
+			Provider:   "anthropic",
+			Model:      model,
+			RetryAfter: apiErr.Response.Header.Get("Retry-After"),
+			Err:        err,
 		}
 	}
 
@@ -149,14 +145,15 @@ func classifyError(model string, err error) error {
 }
 
 type anthropicStream struct {
-	base *ssestream.Stream[anthropicsdk.MessageStreamEventUnion]
+	base  *ssestream.Stream[anthropicsdk.MessageStreamEventUnion]
+	model string
 }
 
 func (s *anthropicStream) Recv() (providers.StreamEvent, error) {
 	if !s.base.Next() {
 		err := s.base.Err()
 		if err != nil {
-			return providers.StreamEvent{}, err
+			return providers.StreamEvent{}, classifyError(s.model, err)
 		}
 		return providers.StreamEvent{}, io.EOF
 	}
@@ -225,5 +222,5 @@ func (p *Provider) Stream(ctx context.Context, params providers.CallParams) (pro
 	}
 
 	stream := p.client.Messages.NewStreaming(ctx, reqParams)
-	return &anthropicStream{base: stream}, nil
+	return &anthropicStream{base: stream, model: model}, nil
 }
