@@ -259,10 +259,11 @@ Things to know:
 
 ### Time between chunks
 
-The conventions also define the gap between one chunk and the next. Otellix records it for every stream that sends text, after the first chunk:
+The conventions also define the gap between one chunk and the next. From v1.15.0, Otellix records it for every stream that sends text, after the first chunk:
 
 - `gen_ai.client.inference.time_per_output_chunk` is a histogram, in seconds, of the time since the previous chunk.
 - It uses the same buckets as time to first chunk and the same labels, and has no `error.type` or `gen_ai.response.model` label.
+- **It adds series too:** in Prometheus, 15 for each set of labels. To drop it, use a View with `sdkmetric.Instrument{Name: "gen_ai.client.inference.time_per_output_chunk"}`, as in [What they cost](#what-they-cost).
 - A chunk is new output, so an event that carries only usage doesn't start or advance the gap. The first chunk isn't recorded here; that is what time to first chunk measures.
 - Streams that fail, or end, before their second chunk record nothing here. Their duration is still recorded on `gen_ai.client.inference.duration`.
 - Legacy mode doesn't record it, since it has no original name.
