@@ -254,19 +254,8 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(callErrorAttributes(err)...)
 
+		recordLegacyError(ctx, cfg, err)
 		if legacyMetrics {
-			errType := "unknown"
-			switch err.(type) {
-			case *providers.RateLimitError:
-				errType = "rate_limit"
-			case *providers.TimeoutError:
-				errType = "timeout"
-			}
-			errorsCount.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("provider", cfg.Provider),
-				attribute.String("model", cfg.Model),
-				attribute.String("error_type", errType),
-			))
 			latencyHist.Record(ctx, latencyMs, metricAttributes(cfg))
 		}
 		recordGenAIMetrics(ctx, cfg, result, result.Model, elapsed, err, 0)
@@ -353,6 +342,25 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 	}
 
 	return result, nil
+}
+
+// recordLegacyError adds 1 to the legacy otellix.llm.errors.total counter
+// when legacy metrics are on, reusing errorType so wrapped RateLimitError and
+// TimeoutError values classify the same way as gen_ai metrics while mapping
+// unknown errors to "unknown".
+func recordLegacyError(ctx context.Context, cfg *Config, err error) {
+	if !semconv.Current().EmitsLegacy() {
+		return
+	}
+	errType := errorType(err)
+	if errType == semconv.ErrorTypeOther {
+		errType = "unknown"
+	}
+	errorsCount.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("provider", cfg.Provider),
+		attribute.String("model", cfg.Model),
+		attribute.String("error_type", errType),
+	))
 }
 
 // promptFingerprint generates a short hash of the prompt for drift detection.
