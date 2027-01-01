@@ -103,6 +103,16 @@ type ModalityReporter interface {
 	TokenModality() string
 }
 
+// ServerAddressReporter is an optional interface for a Provider that knows the
+// host and port of the server it calls.
+//
+// Otellix records them as server.address and server.port on the call's span
+// and on the OpenTelemetry GenAI metrics. When address is empty, neither is
+// recorded. When port is 0 or negative, server.port is left out.
+type ServerAddressReporter interface {
+	ServerAddress() (address string, port int)
+}
+
 // --- Error types ---
 
 // RateLimitError is returned when the provider responds with HTTP 429.

@@ -79,6 +79,8 @@ This table lists each original name, the name Otellix records in its place under
 | | `gen_ai.request.temperature` | New. Only when you set `Temperature`. |
 | | `gen_ai.request.stream` | New. `true` on `TraceStream` spans. Left out on calls that don't stream. |
 | | `gen_ai.response.time_to_first_chunk` | New. On streams, the seconds until the first chunk arrived. Left out on calls that don't stream, and on streams that send no text. See [Time to first chunk](#time-to-first-chunk). |
+| | `server.address` | New. The server's host, when the provider implements `providers.ServerAddressReporter` (currently Ollama). Left out otherwise. |
+| | `server.port` | New. The server's port, when `server.address` is set and the port is known. |
 | `llm.input_tokens` | `gen_ai.usage.input_tokens` | **Includes cached tokens**, unlike `llm.input_tokens`: see [Input tokens include cached tokens](#input-tokens-include-cached-tokens). |
 | `llm.output_tokens` | `gen_ai.usage.output_tokens` | The same value. |
 | `llm.cache_read_tokens` | `gen_ai.usage.cache_read.input_tokens` | Only when more than 0. |
@@ -172,6 +174,8 @@ The `otellix.client.inference.*` metrics are Otellix's own, but they have the co
 | `model` | `gen_ai.request.model` | |
 | | `gen_ai.operation.name` | New. `chat`, or `generate_content` for Gemini. |
 | | `gen_ai.response.model` | New. The model the provider says answered. Not on streams. |
+| | `server.address` | New. The server's host, when the provider implements `providers.ServerAddressReporter` (currently Ollama). Left out otherwise. |
+| | `server.port` | New. The server's port, when `server.address` is set and the port is known. |
 | `error_type` | `error.type` | On `gen_ai.client.inference.duration` and the [per-call token histograms](#tokens-per-call), for failed calls: `rate_limit`, `timeout`, or `_OTHER` for any other error. The original label said `unknown` instead of `_OTHER`. |
 | | `gen_ai.token.modality` | New, on the token counters, but not the per-call histograms: see [Token modality](#token-modality). |
 | `user_attributed` | `otellix.user.attributed` | Whether the call had a user ID. |

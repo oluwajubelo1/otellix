@@ -125,3 +125,44 @@ func TestOllamaStreamHTTPError(t *testing.T) {
 		t.Errorf("expected the status and response body in the error, got %q", err.Error())
 	}
 }
+
+func TestOllamaServerAddress(t *testing.T) {
+	defaultAddr, defaultPort := ollama.New().ServerAddress()
+	if defaultAddr != "localhost" || defaultPort != 11434 {
+		t.Errorf("default ServerAddress() = (%q, %d), want (%q, %d)", defaultAddr, defaultPort, "localhost", 11434)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		baseURL  string
+		wantAddr string
+		wantPort int
+	}{
+		{"custom host and port", "http://ollama.internal:8080", "ollama.internal", 8080},
+		{"custom host port with path", "http://ollama.internal:11435/v1/", "ollama.internal", 11435},
+		{"http implicit default port", "http://ollama.example.com", "ollama.example.com", 80},
+		{"https implicit default port", "https://ollama.example.com", "ollama.example.com", 443},
+		{"https explicit port", "https://ollama.example.com:8443", "ollama.example.com", 8443},
+		{"ipv6 with port", "http://[::1]:11434", "::1", 11434},
+		{"ipv6 http implicit port", "http://[2001:db8::1]", "2001:db8::1", 80},
+		{"ipv6 https implicit port", "https://[2001:db8::1]", "2001:db8::1", 443},
+		{"unknown scheme no port", "ftp://ollama.example.com", "ollama.example.com", 0},
+		{"unknown scheme explicit port", "ws://ollama.example.com:9000", "ollama.example.com", 9000},
+		{"port out of range", "http://localhost:99999", "localhost", 0},
+		{"port zero", "http://localhost:0", "localhost", 0},
+		{"empty url", "", "", 0},
+		{"missing scheme", "localhost:11434", "", 0},
+		{"unix socket", "unix:///var/run/ollama.sock", "", 0},
+		{"invalid url", "://bad", "", 0},
+		{"non-numeric port", "http://localhost:abc", "", 0},
+		{"unclosed ipv6", "http://[::1", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := ollama.New(ollama.WithBaseURL(tc.baseURL))
+			gotAddr, gotPort := p.ServerAddress()
+			if gotAddr != tc.wantAddr || gotPort != tc.wantPort {
+				t.Errorf("ServerAddress(%q) = (%q, %d), want (%q, %d)", tc.baseURL, gotAddr, gotPort, tc.wantAddr, tc.wantPort)
+			}
+		})
+	}
+}

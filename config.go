@@ -152,6 +152,11 @@ type Config struct {
 	// tokenModality is the gen_ai.token.modality of the call's tokens, from
 	// the provider: see providers.ModalityReporter.
 	tokenModality string
+
+	// serverAddress and serverPort are the server.address and server.port of
+	// the call's server, from the provider: see providers.ServerAddressReporter.
+	serverAddress string
+	serverPort    int
 }
 
 // Option is a functional option for configuring a traced LLM call.

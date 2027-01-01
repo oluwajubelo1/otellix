@@ -2,8 +2,13 @@ package tests
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,10 +28,11 @@ import (
 
 // Otellix's built-in providers send and receive only text.
 var (
-	_ providers.ModalityReporter = (*anthropic.Provider)(nil)
-	_ providers.ModalityReporter = (*gemini.Provider)(nil)
-	_ providers.ModalityReporter = (*ollama.Provider)(nil)
-	_ providers.ModalityReporter = (*openai.Provider)(nil)
+	_ providers.ModalityReporter      = (*anthropic.Provider)(nil)
+	_ providers.ModalityReporter      = (*gemini.Provider)(nil)
+	_ providers.ModalityReporter      = (*ollama.Provider)(nil)
+	_ providers.ModalityReporter      = (*openai.Provider)(nil)
+	_ providers.ServerAddressReporter = (*ollama.Provider)(nil)
 )
 
 // metricPoint is one data point of a counter or histogram.
@@ -622,4 +628,206 @@ func TestStreamRecordsTimePerOutputChunk(t *testing.T) {
 			t.Errorf("%s has a %s label, want none", timePerOutputChunk, label)
 		}
 	}
+}
+
+type serverAddressProvider struct {
+	providers.MockProvider
+	address string
+	port    int
+}
+
+func (p *serverAddressProvider) ServerAddress() (string, int) {
+	return p.address, p.port
+}
+
+func TestOllamaRecordsServerAddressAndPort(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":             "llama3",
+			"message":           map[string]string{"role": "assistant", "content": "Hello"},
+			"prompt_eval_count": 10,
+			"eval_count":        20,
+		})
+	}))
+	defer server.Close()
+
+	host, portStr, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLabelsMap := map[string]string{
+		"server.address": host,
+		"server.port":    portStr,
+	}
+
+	const feature = "semconv-metrics-ollama-server-addr"
+	readMetrics(t)
+	spans := recordSpans(t)
+	p := ollama.New(ollama.WithBaseURL(server.URL))
+	if _, err := otellix.Trace(context.Background(), p, providers.CallParams{Model: "llama3"}, otellix.WithFeatureID(feature)); err != nil {
+		t.Fatal(err)
+	}
+
+	_, attrs := lastSpan(t, spans)
+	wantAttrs(t, attrs, wantLabelsMap)
+	span, _ := lastSpan(t, spans)
+	var sawIntPort bool
+	for _, kv := range span.Attributes() {
+		if string(kv.Key) == "server.port" {
+			sawIntPort = kv.Value.Type() == attribute.INT64
+		}
+	}
+	if !sawIntPort {
+		t.Errorf("span server.port is not an int64 attribute")
+	}
+
+	for _, name := range []string{duration, inputTokens, outputTokens, callInput, callOutput, genaiCost} {
+		point := onePoint(t, name, genaiFeature, feature)
+		wantLabels(t, name, point.attrs, wantLabelsMap)
+		if v, ok := point.attrs.Value("server.port"); !ok || v.Type() != attribute.INT64 {
+			t.Errorf("%s server.port label type = %v (present=%v), want INT64", name, v.Type(), ok)
+		}
+	}
+}
+
+func TestOllamaStreamRecordsServerAddressAndPort(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = fmt.Fprintln(w, `{"message": {"content": "Hel"}, "done": false}`)
+		_, _ = fmt.Fprintln(w, `{"message": {"content": "lo"}, "done": false}`)
+		_, _ = fmt.Fprintln(w, `{"message": {"content": ""}, "done": true, "prompt_eval_count": 10, "eval_count": 20}`)
+	}))
+	defer server.Close()
+
+	host, portStr, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLabelsMap := map[string]string{
+		"server.address": host,
+		"server.port":    portStr,
+	}
+
+	const feature = "semconv-metrics-ollama-stream-server-addr"
+	readMetrics(t)
+	spans := recordSpans(t)
+	p := ollama.New(ollama.WithBaseURL(server.URL))
+	stream, err := otellix.TraceStream(context.Background(), p, providers.CallParams{Model: "llama3"}, otellix.WithFeatureID(feature))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := stream.Recv(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, attrs := lastSpan(t, spans)
+	wantAttrs(t, attrs, wantLabelsMap)
+	for _, name := range []string{duration, inputTokens, outputTokens, timeToFirstChunk, timePerOutputChunk} {
+		point := onePoint(t, name, genaiFeature, feature)
+		wantLabels(t, name, point.attrs, wantLabelsMap)
+	}
+}
+
+func TestServerAddressOmittedWhenUnreportedOrLegacy(t *testing.T) {
+	t.Run("provider without ServerAddressReporter", func(t *testing.T) {
+		const feature = "semconv-metrics-no-server-addr"
+		spans := recordSpans(t)
+		traceForMetrics(t, &providers.MockProvider{ProviderName: "openai", Result: cachedCall}, feature)
+
+		_, attrs := lastSpan(t, spans)
+		for _, key := range []string{"server.address", "server.port"} {
+			if _, ok := attrs[key]; ok {
+				t.Errorf("span has %s, want it left out", key)
+			}
+		}
+		for _, name := range []string{duration, inputTokens, outputTokens, callInput, callOutput, genaiCost} {
+			point := onePoint(t, name, genaiFeature, feature)
+			if point.attrs.HasValue("server.address") || point.attrs.HasValue("server.port") {
+				t.Errorf("%s has server attributes %v, want none", name, point.attrs.ToSlice())
+			}
+		}
+	})
+
+	t.Run("empty address suppresses port", func(t *testing.T) {
+		const feature = "semconv-metrics-empty-server-addr"
+		spans := recordSpans(t)
+		p := &serverAddressProvider{
+			MockProvider: providers.MockProvider{ProviderName: "custom", Result: cachedCall},
+			address:      "",
+			port:         8080,
+		}
+		traceForMetrics(t, p, feature)
+
+		_, attrs := lastSpan(t, spans)
+		if _, ok := attrs["server.address"]; ok {
+			t.Errorf("span has server.address, want it left out")
+		}
+		if _, ok := attrs["server.port"]; ok {
+			t.Errorf("span has server.port, want it left out when address is empty")
+		}
+		point := onePoint(t, duration, genaiFeature, feature)
+		if point.attrs.HasValue("server.address") || point.attrs.HasValue("server.port") {
+			t.Errorf("%s has server attributes %v, want none", duration, point.attrs.ToSlice())
+		}
+	})
+
+	t.Run("address without port omits port", func(t *testing.T) {
+		const feature = "semconv-metrics-server-addr-no-port"
+		spans := recordSpans(t)
+		p := &serverAddressProvider{
+			MockProvider: providers.MockProvider{ProviderName: "custom", Result: cachedCall},
+			address:      "ollama.internal",
+			port:         0,
+		}
+		traceForMetrics(t, p, feature)
+
+		_, attrs := lastSpan(t, spans)
+		wantAttrs(t, attrs, map[string]string{"server.address": "ollama.internal"})
+		if _, ok := attrs["server.port"]; ok {
+			t.Errorf("span has server.port, want it left out when port is 0")
+		}
+		point := onePoint(t, duration, genaiFeature, feature)
+		wantLabels(t, duration, point.attrs, map[string]string{"server.address": "ollama.internal"})
+		if point.attrs.HasValue("server.port") {
+			t.Errorf("%s has server.port, want it left out when port is 0", duration)
+		}
+	})
+
+	t.Run("legacy mode omits both", func(t *testing.T) {
+		useSemConv(t, otellix.SemConvLegacy)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":             "llama3",
+				"message":           map[string]string{"role": "assistant", "content": "Hello"},
+				"prompt_eval_count": 10,
+				"eval_count":        20,
+			})
+		}))
+		defer server.Close()
+
+		const feature = "semconv-metrics-server-addr-legacy"
+		readMetrics(t)
+		spans := recordSpans(t)
+		p := ollama.New(ollama.WithBaseURL(server.URL))
+		if _, err := otellix.Trace(context.Background(), p, providers.CallParams{Model: "llama3"}, otellix.WithFeatureID(feature)); err != nil {
+			t.Fatal(err)
+		}
+
+		_, attrs := lastSpan(t, spans)
+		for _, key := range []string{"server.address", "server.port"} {
+			if _, ok := attrs[key]; ok {
+				t.Errorf("legacy span has %s, want it left out", key)
+			}
+		}
+		if points := metricPoints(t, duration, genaiFeature, feature); len(points) != 0 {
+			t.Errorf("legacy mode recorded %s, want none", duration)
+		}
+	})
 }

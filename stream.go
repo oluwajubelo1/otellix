@@ -69,6 +69,7 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		cfg.Provider = provider.Name()
 	}
 	cfg.tokenModality = tokenModality(provider)
+	cfg.serverAddress, cfg.serverPort = serverAddress(provider)
 	if cfg.Model == "" {
 		cfg.Model = params.Model
 	}

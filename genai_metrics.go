@@ -91,6 +91,14 @@ func tokenModality(provider providers.Provider) string {
 	return semconv.ModalityUnknown
 }
 
+// serverAddress returns the server.address and server.port reported by provider.
+func serverAddress(provider providers.Provider) (string, int) {
+	if r, ok := provider.(providers.ServerAddressReporter); ok {
+		return r.ServerAddress()
+	}
+	return "", 0
+}
+
 // genaiMetricAttributes returns the labels shared by a call's GenAI metrics:
 // the conventions' labels, and Otellix's attribution labels that
 // SetMetricLabels turns on. responseModel is the model the provider says
@@ -106,6 +114,12 @@ func genaiMetricAttributes(cfg *Config, responseModel string) []attribute.KeyVal
 	}
 	if responseModel != "" {
 		attrs = append(attrs, attribute.String(semconv.ResponseModel, responseModel))
+	}
+	if cfg.serverAddress != "" {
+		attrs = append(attrs, attribute.String(semconv.ServerAddress, cfg.serverAddress))
+		if cfg.serverPort > 0 {
+			attrs = append(attrs, attribute.Int(semconv.ServerPort, cfg.serverPort))
+		}
 	}
 	labels := currentMetricLabels()
 	if labels.FeatureID && cfg.FeatureID != "" {

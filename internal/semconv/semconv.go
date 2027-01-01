@@ -103,6 +103,8 @@ const (
 	UsageCacheWriteInputTokens = "gen_ai.usage.cache_write.input_tokens"
 	ErrorType                  = "error.type"
 	UserID                     = "user.id"
+	ServerAddress              = "server.address"
+	ServerPort                 = "server.port"
 	AgentName                  = "gen_ai.agent.name"
 	AgentInvocationRoot        = "gen_ai.agent.invocation.root"
 
