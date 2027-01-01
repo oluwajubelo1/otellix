@@ -49,36 +49,35 @@ Without `option.WithAPIKey`, the provider reads the key from the `OPENAI_API_KEY
 
 #### Pro and codex models
 
-OpenAI offers some models only on its Responses API, and the provider uses its Chat Completions API. They include the pro models, such as `gpt-5.4-pro`, and the codex models, such as `gpt-5.3-codex`. A call to one through the provider fails with a 404, wrapped in a `ProviderError`:
+OpenAI offers some models only on its Responses API. They include the pro models, such as `gpt-5.4-pro`, and the codex models, such as `gpt-5.3-codex`. `openai.New` uses the Chat Completions API, where a call to one fails with a 404, wrapped in a `ProviderError`:
 
 ```
 This is not a chat model and thus not supported in the v1/chat/completions endpoint.
 ```
 
-Call these models with OpenAI's Go SDK instead, with Otellix's [SDK middleware](sdk-middleware.md) on the client. It traces Responses API calls, streamed or not, and charges them and checks them against your budgets like the provider's calls:
+Call these models with `openai.NewResponses`, which takes the same options and sends its calls and streams to the Responses API. Otellix charges them and checks them against your budgets as it does for `openai.New`:
 
 ```go
-import (
-    "github.com/openai/openai-go"
-    "github.com/openai/openai-go/option"
-    "github.com/openai/openai-go/responses"
+provider := openai.NewResponses(option.WithAPIKey("your-key"))
 
-    "github.com/oluwajubelo1/otellix"
-    otellixopenai "github.com/oluwajubelo1/otellix/providers/openai"
-)
-
-client := openai.NewClient(
-    option.WithMiddleware(otellixopenai.Middleware(otellix.WithBudgetConfig(budget))),
-)
-
-resp, err := client.Responses.New(ctx, responses.ResponseNewParams{
-    Model:           "gpt-5.4-pro",
-    Input:           responses.ResponseNewParamsInputUnion{OfString: openai.String("Review this design for race conditions: ...")},
-    MaxOutputTokens: openai.Int(2000),
-})
+result, err := otellix.Trace(ctx, provider, providers.CallParams{
+    Model:     "gpt-5.4-pro",
+    Messages:  []providers.Message{{Role: "user", Content: "Review this design for race conditions: ..."}},
+    MaxTokens: 2000,
+}, otellix.WithBudgetConfig(budget))
+if err != nil {
+    return err
+}
+answer := result.RawResponse.(*responses.Response).OutputText()
 ```
 
-Set `MaxOutputTokens`. A pro model's reasoning is charged as output, at $180 per million tokens for `gpt-5.4-pro`, and it can be long. The budget check before a call assumes 500 output tokens, or `MaxOutputTokens` if that's lower. To make it assume all of `MaxOutputTokens`, set `BudgetConfig.ReserveWorstCase`.
+`responses` is `github.com/openai/openai-go/responses`. Models that are also on the Chat Completions API work with `NewResponses` too.
+
+OpenAI stores what goes through the Responses API unless a request turns that off. To turn it off for all of the provider's requests, add `option.WithJSONSet("store", false)`.
+
+If your code already uses OpenAI's Go SDK, keep its `client.Responses` calls and put Otellix's [SDK middleware](sdk-middleware.md) on the client instead. It traces them in the same way.
+
+Set `MaxTokens`. A pro model's reasoning is charged as output, at $180 per million tokens for `gpt-5.4-pro`, and it can be long. The budget check before a call assumes 500 output tokens, or `MaxTokens` if that's lower. To make it assume all of `MaxTokens`, set `BudgetConfig.ReserveWorstCase`.
 
 #### OpenAI streams
 
