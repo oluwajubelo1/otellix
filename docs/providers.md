@@ -83,7 +83,7 @@ Set `MaxTokens`. A pro model's reasoning is charged as output, at $180 per milli
 
 OpenAI reports a stream's token usage only when the request asks for it, with `stream_options.include_usage`. The provider asks, so OpenAI sends the usage in a last chunk, after the text, and Otellix charges the stream for it, cached tokens included.
 
-Until that chunk arrives, Otellix estimates the stream's cost from its text, one output token for each token streamed, and checks the budget against that as the tokens arrive, as [Token Tracking](streaming.md#token-tracking) describes. The usage comes once the text is complete, when there's nothing left to stop, so Otellix doesn't check the budget against it. The stream ends with `io.EOF`, and is charged for its usage, even if that takes it over a limit. The user's next call is checked against it.
+Until that chunk arrives, Otellix estimates the stream's cost from its prompt and text: the prompt's estimated input tokens, and one output token for each token streamed. It checks the budget against that as the tokens arrive, as [Token Tracking](streaming.md#token-tracking) describes. The usage comes once the text is complete, when there's nothing left to stop, so Otellix doesn't check the budget against it. The stream ends with `io.EOF`, and is charged for its usage, even if that takes it over a limit. The user's next call is checked against it.
 
 If an OpenAI-compatible server rejects `stream_options`, take it out of the provider's requests:
 
@@ -94,7 +94,7 @@ provider := openai.New(
 )
 ```
 
-Unless the server sends usage without being asked, its streams are then charged for an estimate: no input tokens, and one output token for each token streamed.
+Unless the server sends usage without being asked, its streams are then charged for an estimate: the prompt's estimated input tokens, and one output token for each token streamed.
 
 > **Fixed in v1.11.1:** the provider didn't ask for a stream's usage, so OpenAI sent none, and every stream was charged for that estimate, however long its prompt.
 
