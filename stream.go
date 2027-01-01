@@ -145,6 +145,9 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(callErrorAttributes(err)...)
+		if semconv.Current().EmitsLegacy() {
+			recordLegacyError(ctx, cfg, err)
+		}
 		recordGenAIMetrics(ctx, cfg, providers.CallResult{}, "", time.Since(start), err, 0)
 		span.End()
 		reservation.Release(ctx)
@@ -356,6 +359,9 @@ func (s *Stream) Close() error {
 		cacheWriteCount.Add(s.ctx, s.cacheWriteTokens, metricAttrs)
 		costCounter.Add(s.ctx, s.costUSD, metricAttrs)
 		latencyHist.Record(s.ctx, latencyMs, metricAttrs)
+		if s.err != nil {
+			recordLegacyError(s.ctx, s.cfg, s.err)
+		}
 	}
 	recordGenAIMetrics(s.ctx, s.cfg, usage, "", elapsed, s.err, s.costUSD)
 

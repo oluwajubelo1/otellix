@@ -255,18 +255,7 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		span.SetAttributes(callErrorAttributes(err)...)
 
 		if legacyMetrics {
-			errType := "unknown"
-			switch err.(type) {
-			case *providers.RateLimitError:
-				errType = "rate_limit"
-			case *providers.TimeoutError:
-				errType = "timeout"
-			}
-			errorsCount.Add(ctx, 1, metric.WithAttributes(
-				attribute.String("provider", cfg.Provider),
-				attribute.String("model", cfg.Model),
-				attribute.String("error_type", errType),
-			))
+			recordLegacyError(ctx, cfg, err)
 			latencyHist.Record(ctx, latencyMs, metricAttributes(cfg))
 		}
 		recordGenAIMetrics(ctx, cfg, result, result.Model, elapsed, err, 0)
@@ -360,4 +349,22 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 func promptFingerprint(text string) string {
 	h := sha256.Sum256([]byte(text))
 	return fmt.Sprintf("%x", h[:4])
+}
+
+// legacyErrorType maps err to the error_type label on otellix.llm.errors.total,
+// sharing classification with errorType and keeping "unknown" in place of "_OTHER".
+func legacyErrorType(err error) string {
+	if errType := errorType(err); errType != semconv.ErrorTypeOther {
+		return errType
+	}
+	return "unknown"
+}
+
+// recordLegacyError adds 1 to otellix.llm.errors.total with the legacy labels.
+func recordLegacyError(ctx context.Context, cfg *Config, err error) {
+	errorsCount.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("provider", cfg.Provider),
+		attribute.String("model", cfg.Model),
+		attribute.String("error_type", legacyErrorType(err)),
+	))
 }
