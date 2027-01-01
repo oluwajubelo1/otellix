@@ -291,14 +291,19 @@ func EstimateCallCost(provider, model string, params providers.CallParams, outpu
 
 // estimateTokens estimates the token counts of a call from its prompt.
 func estimateTokens(params providers.CallParams, outputTokens int64) providers.CallResult {
+	return providers.CallResult{
+		InputTokens:  estimateInputTokens(params),
+		OutputTokens: outputTokens,
+	}
+}
+
+// estimateInputTokens estimates the input tokens of a call from its prompt.
+func estimateInputTokens(params providers.CallParams) int64 {
 	contents := make([]string, len(params.Messages))
 	for i, m := range params.Messages {
 		contents[i] = m.Content
 	}
-	return providers.CallResult{
-		InputTokens:  EstimateTokens(params.SystemPrompt) + EstimateTokensFromMessages(contents),
-		OutputTokens: outputTokens,
-	}
+	return EstimateTokens(params.SystemPrompt) + EstimateTokensFromMessages(contents)
 }
 
 // pricing returns the pricing for the call's model. A model with no pricing

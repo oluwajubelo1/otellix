@@ -43,6 +43,7 @@ type Stream struct {
 	outputTokens     int64
 	cacheReadTokens  int64
 	cacheWriteTokens int64
+	inputEstimated   bool // inputTokens is still the prompt estimate
 	costUSD          float64
 	start            time.Time
 
@@ -153,17 +154,19 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 	}
 
 	return &Stream{
-		base:     baseStream,
-		ctx:      ctx,
-		span:     span,
-		cfg:      cfg,
-		enforcer: enforcer,
-		pricing:  pricing,
-		holds:    holdsOf(reservation),
-		covered:  covered,
-		exceeded: exceeded,
-		runHold:  hold,
-		start:    start,
+		base:           baseStream,
+		ctx:            ctx,
+		span:           span,
+		cfg:            cfg,
+		enforcer:       enforcer,
+		pricing:        pricing,
+		holds:          holdsOf(reservation),
+		covered:        covered,
+		exceeded:       exceeded,
+		runHold:        hold,
+		start:          start,
+		inputTokens:    estimateInputTokens(params),
+		inputEstimated: true,
 	}, nil
 }
 
@@ -264,9 +267,14 @@ func (s *Stream) recordFirstChunk() {
 
 // count adds evt's tokens to the stream's, and works out the stream's cost
 // so far. Providers report usage as running totals, so a count replaces the
-// one before it. Until a provider reports output tokens, each token it
-// sends counts as one, as an estimate.
+// one before it. Until a provider reports input usage, the prompt's tokens
+// are estimated from the request, and until it reports output tokens, each
+// token it sends counts as one, as an estimate.
 func (s *Stream) count(evt providers.StreamEvent) {
+	if s.inputEstimated && (evt.InputTokens > 0 || evt.CacheReadTokens > 0 || evt.CacheWriteTokens > 0) {
+		s.inputTokens = 0
+		s.inputEstimated = false
+	}
 	if evt.InputTokens > 0 {
 		s.inputTokens = evt.InputTokens
 	}

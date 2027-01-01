@@ -78,6 +78,111 @@ func TestTraceStreamCutsOffMidStreamWhenBudgetRunsOut(t *testing.T) {
 	}
 }
 
+// TestTraceStreamCutOffChargesEstimatedInput checks that a stream whose
+// provider reports input usage only at the end is cut off using the prompt's
+// estimated input tokens, and charged for them.
+func TestTraceStreamCutOffChargesEstimatedInput(t *testing.T) {
+	spans := recordSpans(t)
+	params := providers.CallParams{
+		Model:        "gpt-4o",
+		SystemPrompt: "You are a helpful assistant.",
+		Messages:     []providers.Message{{Role: "user", Content: "Tell me a long story."}},
+	}
+	inputTokens := otellix.EstimateTokens(params.SystemPrompt) +
+		otellix.EstimateTokensFromMessages([]string{params.Messages[0].Content})
+	costOf := func(outputTokens int64) float64 {
+		return otellix.CalculateCost("openai", params.Model, providers.CallResult{
+			InputTokens: inputTokens, OutputTokens: outputTokens,
+		})
+	}
+
+	// Room for exactly 2 output tokens with the estimated input: the 3rd
+	// goes over. The pre-call estimate assumes 1 output token, so the stream
+	// starts within budget.
+	store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
+	budget := &otellix.BudgetConfig{
+		PerUserLimit:          (costOf(2) + costOf(3)) / 2,
+		FallbackAction:        otellix.FallbackBlock,
+		Store:                 store,
+		EstimatedOutputTokens: 1,
+	}
+	// The usage event is never reached: the budget cuts the stream off at
+	// its third token.
+	p := &eventStreamProvider{events: []providers.StreamEvent{
+		{Token: "Hel"}, {Token: "lo"}, {Token: "!"},
+		{InputTokens: 1000, OutputTokens: 3},
+	}}
+
+	stream, err := otellix.TraceStream(context.Background(), p, params,
+		otellix.WithUserID("estimated-input"), otellix.WithBudgetConfig(budget))
+	if err != nil {
+		t.Fatalf("stream should start within budget: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+
+	var received []string
+	var budgetErr *otellix.BudgetExceededError
+	for {
+		evt, err := stream.Recv()
+		if errors.As(err, &budgetErr) {
+			break
+		}
+		if errors.Is(err, io.EOF) {
+			t.Fatalf("stream ran to completion (%q); expected a mid-stream budget cutoff", received)
+		}
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		received = append(received, evt.Token)
+	}
+	if len(received) != 2 {
+		t.Errorf("expected 2 tokens before the cutoff, got %d: %q", len(received), received)
+	}
+
+	// The cutoff charged the estimated input and the 3 tokens generated.
+	want := costOf(3)
+	if spend := store.GetSpend(context.Background(), "user:estimated-input"); spend < want*0.999 || spend > want*1.001 {
+		t.Errorf("expected spend of the estimated input and 3 output tokens ($%.8f), got $%.8f", want, spend)
+	}
+	checkStreamUsage(t, spans, providers.CallResult{InputTokens: inputTokens, OutputTokens: 3})
+}
+
+// TestTraceStreamReportedCacheTokensReplaceEstimatedInput checks that cache
+// usage alone replaces the prompt's estimated input tokens, even when the
+// provider reports no uncached input tokens.
+func TestTraceStreamReportedCacheTokensReplaceEstimatedInput(t *testing.T) {
+	spans := recordSpans(t)
+	params := providers.CallParams{
+		Model:    "gpt-4o",
+		Messages: []providers.Message{{Role: "user", Content: "Hi"}},
+	}
+	usage := providers.CallResult{CacheReadTokens: 800, OutputTokens: 1}
+	p := &eventStreamProvider{events: []providers.StreamEvent{
+		{Token: "Hi"}, {CacheReadTokens: usage.CacheReadTokens}, {OutputTokens: usage.OutputTokens},
+	}}
+	store := otellix.NewInMemoryBudgetStore(24 * time.Hour)
+	budget := &otellix.BudgetConfig{PerUserLimit: 10, Store: store}
+
+	stream, err := otellix.TraceStream(context.Background(), p, params,
+		otellix.WithUserID("cached"), otellix.WithBudgetConfig(budget))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := stream.Recv(); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	checkStreamUsage(t, spans, usage)
+	want := otellix.CalculateCost("openai", params.Model, usage)
+	if spend := store.GetSpend(context.Background(), "user:cached"); spend < want*0.999 || spend > want*1.001 {
+		t.Errorf("expected spend of the reported cache tokens ($%.8f), got $%.8f", want, spend)
+	}
+}
+
 // TestTraceStreamNotifyDoesNotCutOff checks that FallbackNotify lets a
 // stream over budget run to completion.
 func TestTraceStreamNotifyDoesNotCutOff(t *testing.T) {
