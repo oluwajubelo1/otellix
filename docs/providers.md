@@ -55,7 +55,7 @@ OpenAI offers some models only on its Responses API. They include the pro models
 This is not a chat model and thus not supported in the v1/chat/completions endpoint.
 ```
 
-Call these models with `openai.NewResponses`, which takes the same options and sends its calls and streams to the Responses API. Otellix charges them and checks them against your budgets as it does for `openai.New`:
+From v1.15.0, call these models with `openai.NewResponses`, which takes the same options and sends its calls and streams to the Responses API. Otellix charges them and checks them against your budgets as it does for `openai.New`:
 
 ```go
 provider := openai.NewResponses(option.WithAPIKey("your-key"))
@@ -155,7 +155,7 @@ Some models charge more when a prompt is long. Claude Haiku 5.5, for example, co
 
 OpenAI's newer models, from `gpt-5.4` on, do the same above 272,000 prompt tokens: `gpt-5.4`'s input goes from $2.50 to $5 per million, and its output from $15 to $22.50. OpenAI's mini, nano and older models have one price at any length. Otellix's built-in OpenAI prices follow OpenAI's pricing page.
 
-For a model you register yourself, put the higher prices in `LongPrompt`:
+From v1.15.0, for a model you register yourself, put the higher prices in `LongPrompt`:
 
 ```go
 otellix.RegisterModel("custom", "my-model", otellix.PricingEntry{

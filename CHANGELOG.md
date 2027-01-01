@@ -2,6 +2,39 @@
 
 All notable changes to Otellix are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Otellix uses [Semantic Versioning](https://semver.org/). For releases before v1.6.0, see the [GitHub releases](https://github.com/oluwajubelo1/otellix/releases).
 
+## [1.15.0] - 2027-01-01
+
+The Laravel Go package and the Fiber middleware still require v1.12.0. To get this release with them, run `go get github.com/oluwajubelo1/otellix@v1.15.0`.
+
+### Added
+
+- **Agent runs, with limits on what a run spends and how many calls it makes.** An agent calls a model in a loop, and a bug can turn ten calls into hundreds. `otellix.StartRun(ctx, agent, opts...)` starts a run. Every call made with its context through `Trace`, `TraceStream` or the SDK middleware counts towards it, and the run stops before the call that would go past `WithRunLimit(usd)` or `WithRunMaxCalls(n)`. The refused call isn't sent and returns a `*RunLimitError`, which says which limit stopped it, and a stream is cut off part way when it reaches the cost limit. A run's span, `invoke_agent {agent}`, is the parent of its calls' spans, so a whole run is one trace. A run started with another run's context is a sub-run, whose calls count towards both runs' limits, so a sub-agent can't escape the limits of the agent that started it. Run limits are checked before budgets, and always refuse, whatever the budget's `FallbackAction`. Runs are kept in memory, so a run covers the calls made in one process. `Run` reports what it has spent, how many calls it has made and what's left, and `RunFromContext` finds the run a context belongs to. See [Agent Runs](docs/agent-runs.md).
+- **`openai.NewResponses`, an OpenAI provider for models that are only on the Responses API**, such as `gpt-5.4-pro` and `gpt-5.3-codex`. `openai.New` uses Chat Completions, where calls to them fail with a 404. `NewResponses` takes the same options as `New`, and its calls and streams are charged and checked against budgets and runs in the same way. A response that OpenAI reports as failed, or an `error` event in a stream, returns an error, and `rate_limit_exceeded` returns a `RateLimitError`. OpenAI stores what goes through the Responses API unless a request turns that off: add `option.WithJSONSet("store", false)` to turn it off for every request. See [Pro and codex models](docs/providers.md#pro-and-codex-models).
+- **Prices that depend on how long a prompt is.** `PricingEntry` has a `LongPrompt` field, a `LongPromptPricing` with the prices that apply above `AbovePromptTokens`. When a call's input, cache-read and cache-write tokens add up to more than that, every token of the call is charged at those prices, output included, as Anthropic and OpenAI charge them. The check before a call uses the same rule on its estimate. Entries without `LongPrompt` cost what they did. See [Prices that depend on prompt length](docs/providers.md#prices-that-depend-on-prompt-length).
+- **Prices for current Claude models:** Claude Opus 5.5 and Sonnet 5.5, Fable and Mythos 5.1 and 5.2, and Haiku 5.5, which costs more for prompts over 100,000 tokens.
+- **Prices for current OpenAI models:** `gpt-6.3-astra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `gpt-6-sol` and `gpt-6-luna`, the `-healthcare` versions of seven of them, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-5.4-pro`, `gpt-5.3-codex`, `gpt-5.2`, `gpt-5.2-pro` and `gpt-5.1`. All but the last four get OpenAI's higher prices for prompts over 272,000 tokens.
+- A `net/http` example, `examples/net-http`, and a [net/http](docs/middleware.md#nethttp) section in the middleware guide: attributing calls to users in a server built on the standard library, with no middleware.
+- A worked example in the [caching guide](docs/caching.md) of why calls with the same number of tokens cost different amounts, depending on how many are fresh input, cache reads and cache writes, checked with `CalculateCost`.
+- `examples/budget-guardrail` shows a per-user budget refusing a call before it's sent, on real Claude calls if `ANTHROPIC_API_KEY` is set, and counts the requests that reached the provider. The README has a recording of it.
+
+### Changed
+
+- **Calls to models whose price was missing or too low now cost what the provider charges, so they use up budgets and run limits sooner.** That includes every model listed under Added, which were costed at $0 and, by default, let through by every budget, and the models under Fixed whose prices were too low. Calls to `claude-sonnet-5` cost less.
+- **Dashboards show `rate_limit` where they showed `_OTHER`, or `unknown` on the original metrics**, since rate limits are now recognised. See Fixed.
+- An Anthropic stream that fails part way returns Otellix's errors, as a failed call does: a `RateLimitError`, a `TimeoutError` when its context is cancelled or times out, or a `ProviderError`. It returned the SDK's error before. Otellix's errors wrap the SDK's, so `errors.Is` and `errors.As` still find it.
+
+### Fixed
+
+- **A provider's rate limit, HTTP 429, was never recognised.** The OpenAI, Anthropic and Gemini providers returned it as a `ProviderError`, so `errors.As` for a `*providers.RateLimitError` never matched, and spans and metrics recorded `error.type` as `_OTHER`, not `rate_limit`. They now return a `RateLimitError`, and for OpenAI and Anthropic its `RetryAfter` holds the response's `Retry-After` header. Gemini's SDK doesn't pass headers on, so its `RetryAfter` is empty. The OpenAI and Anthropic SDKs retry a 429 twice by default, so the error comes once those retries have failed.
+- **Some prices were wrong. Most were too low, so budgets let through more than they should.**
+  - `claude-haiku-4-5` cost Haiku 3.5's price, $0.80 and $4 per million input and output tokens. It's now $1 and $5.
+  - `gpt-5.4-mini` is now $0.75 and $4.50, not $0.30 and $1.50, so its calls had been counted at 33–40% of their cost. `gpt-5.4-nano` is now $0.20 and $1.25, not $0.10 and $0.50.
+  - The cached-input prices of `gpt-4.1`, `gpt-4.1-mini` and `gpt-5.5-pro` are now $0.50, $0.10 and $30, not $0.20, $0.04 and $3.
+  - `gpt-5.4`, `gpt-5.5` and `gpt-5.5-pro` get OpenAI's higher prices for prompts over 272,000 tokens.
+  - `claude-sonnet-5` was too high: it's now $2 and $10, not $3 and $15, since Anthropic kept its launch price.
+- **Gemini calls report the model version that answered**, such as `gemini-2.0-flash-001`, as `gen_ai.response.model` and in `CallResult.Model`, when Gemini returns one. They reported the model that was asked for. Pricing still uses the model that was asked for.
+- The caching guide said cache writes are usually charged at the input price. They're charged at the model's cache-write price, which can be more: $2.50 rather than $2 per million tokens for Claude Sonnet 5.5.
+
 ## [1.14.0] - 2026-12-13
 
 ### Added
@@ -228,6 +261,7 @@ This release closes several ways around a budget. Four fixes change default beha
 - The bundled Grafana dashboard's unattributed panels filter on `user_attributed="false"` instead of `user_id=""`.
 - `BudgetExceededError.CurrentSpend` and `BudgetStatus.Usage` include the holds of calls still in flight.
 
+[1.15.0]: https://github.com/oluwajubelo1/otellix/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/oluwajubelo1/otellix/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/oluwajubelo1/otellix/compare/v1.12.0...v1.13.0
 [middleware/fiber v0.3.0]: https://github.com/oluwajubelo1/otellix/compare/middleware/fiber/v0.2.0...middleware/fiber/v0.3.0

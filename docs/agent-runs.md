@@ -2,7 +2,7 @@
 
 An agent calls a model in a loop. It plans, calls a tool, reads the result and calls the model again, until it has an answer. One task can take ten calls. A bug can make it take hundreds: a prompt that never lets the agent finish, a tool that keeps failing, or a plan that keeps changing. Each call can also cost more than the last, because the agent sends its whole conversation every time, and the conversation keeps growing.
 
-A **run** is one task carried out by an agent. Otellix puts all of a run's calls in one trace, adds up what they cost, and stops the run when it reaches a limit on spend or on calls, before the next call is sent.
+A **run** is one task carried out by an agent. From v1.15.0, Otellix puts all of a run's calls in one trace, adds up what they cost, and stops the run when it reaches a limit on spend or on calls, before the next call is sent.
 
 Related guides:
 
