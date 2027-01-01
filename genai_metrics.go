@@ -16,16 +16,17 @@ import (
 // conventions mode records the conventions' names: see
 // SetSemanticConventions.
 var (
-	genaiDuration         metric.Float64Histogram
-	genaiInputTokens      metric.Int64Counter
-	genaiOutputTokens     metric.Int64Counter
-	genaiCacheReadTokens  metric.Int64Counter
-	genaiCacheWriteTokens metric.Int64Counter
-	genaiCallInputTokens  metric.Int64Histogram
-	genaiCallOutputTokens metric.Int64Histogram
-	genaiTimeToFirstChunk metric.Float64Histogram
-	genaiCost             metric.Float64Counter
-	genaiUnpriced         metric.Int64Counter
+	genaiDuration           metric.Float64Histogram
+	genaiInputTokens        metric.Int64Counter
+	genaiOutputTokens       metric.Int64Counter
+	genaiCacheReadTokens    metric.Int64Counter
+	genaiCacheWriteTokens   metric.Int64Counter
+	genaiCallInputTokens    metric.Int64Histogram
+	genaiCallOutputTokens   metric.Int64Histogram
+	genaiTimeToFirstChunk   metric.Float64Histogram
+	genaiTimePerOutputChunk metric.Float64Histogram
+	genaiCost               metric.Float64Counter
+	genaiUnpriced           metric.Int64Counter
 )
 
 // initGenAIMetrics creates the instruments above. initMetrics calls it once.
@@ -63,6 +64,11 @@ func initGenAIMetrics(meter metric.Meter) {
 	)
 	genaiTimeToFirstChunk, _ = meter.Float64Histogram(semconv.MetricTimeToFirstChunk,
 		metric.WithDescription("Time from the start of a streaming inference operation to the first chunk in its response."),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(semconv.TimeToFirstChunkBuckets...),
+	)
+	genaiTimePerOutputChunk, _ = meter.Float64Histogram(semconv.MetricTimePerOutputChunk,
+		metric.WithDescription("Time between consecutive chunks in a streaming inference response."),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(semconv.TimeToFirstChunkBuckets...),
 	)
@@ -171,4 +177,16 @@ func recordTimeToFirstChunk(ctx context.Context, cfg *Config, elapsed time.Durat
 		return
 	}
 	genaiTimeToFirstChunk.Record(ctx, elapsed.Seconds(), metric.WithAttributes(genaiMetricAttributes(cfg, "")...))
+}
+
+// recordTimePerOutputChunk records the time between two chunks of a stream,
+// for every chunk after the first, if the semantic conventions mode records
+// the conventions' names. Like time to first chunk, it carries no error type
+// and no response model, because a chunk arrives whatever happens after it
+// and streams don't report a model.
+func recordTimePerOutputChunk(ctx context.Context, cfg *Config, elapsed time.Duration) {
+	if !semconv.Current().EmitsGenAI() {
+		return
+	}
+	genaiTimePerOutputChunk.Record(ctx, elapsed.Seconds(), metric.WithAttributes(genaiMetricAttributes(cfg, "")...))
 }

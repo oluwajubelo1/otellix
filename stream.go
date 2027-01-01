@@ -50,6 +50,10 @@ type Stream struct {
 	// with a token.
 	firstChunk bool
 
+	// lastChunk is when the previous chunk arrived, used to time the gap
+	// before the next one. It is set with the first chunk.
+	lastChunk time.Time
+
 	// err is the error the stream ended with, other than io.EOF.
 	err    error
 	closed bool
@@ -181,8 +185,14 @@ func holdsOf(r *Reservation) []*Reservation {
 // those checks.
 func (s *Stream) Recv() (providers.StreamEvent, error) {
 	evt, err := s.base.Recv()
-	if evt.Token != "" && !s.firstChunk && !s.closed {
-		s.recordFirstChunk()
+	if evt.Token != "" && !s.closed {
+		if !s.firstChunk {
+			s.recordFirstChunk()
+			s.lastChunk = time.Now()
+		} else {
+			recordTimePerOutputChunk(s.ctx, s.cfg, time.Since(s.lastChunk))
+			s.lastChunk = time.Now()
+		}
 	}
 	if err != nil {
 		// A provider may send the stream's final usage with io.EOF, as an

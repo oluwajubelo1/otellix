@@ -140,6 +140,7 @@ const (
 	MetricOperationInputTokens  = "gen_ai.client.inference.operation.input_tokens"
 	MetricOperationOutputTokens = "gen_ai.client.inference.operation.output_tokens"
 	MetricTimeToFirstChunk      = "gen_ai.client.inference.time_to_first_chunk"
+	MetricTimePerOutputChunk    = "gen_ai.client.inference.time_per_output_chunk"
 
 	// The conventions have no cost metric yet. The currency is in the name
 	// because Prometheus leaves the unit out of the names it exports.

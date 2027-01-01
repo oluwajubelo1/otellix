@@ -393,6 +393,7 @@ func TestUnpricedCallsOnTheGenAIMetric(t *testing.T) {
 }
 
 const timeToFirstChunk = "gen_ai.client.inference.time_to_first_chunk"
+const timePerOutputChunk = "gen_ai.client.inference.time_per_output_chunk"
 
 // chunkStream returns its events in turn, pausing before the one at
 // pauseAt, then ends with err, or io.EOF if err is nil.
@@ -578,5 +579,47 @@ func TestLegacyConventionsRecordNoTimeToFirstChunk(t *testing.T) {
 	}
 	if got := spanAttr(t, spans, "gen_ai.response.time_to_first_chunk"); got != "" {
 		t.Errorf("span's gen_ai.response.time_to_first_chunk = %s, want only the original names", got)
+	}
+}
+
+func TestStreamRecordsTimePerOutputChunk(t *testing.T) {
+	const feature = "semconv-metrics-per-output-chunk"
+	provider := &chunkStreamProvider{stream: chunkStream{
+		events: []providers.StreamEvent{
+			{InputTokens: 12}, // usage only, not a chunk
+			{Token: "Hel"},
+			{Token: "lo"},
+			{Token: "!"},
+			{OutputTokens: 3},
+		},
+		pauseAt: 2,
+		pause:   30 * time.Millisecond,
+	}}
+	if err := streamForFeature(t, provider, feature); err != nil {
+		t.Fatal(err)
+	}
+
+	point := onePoint(t, timePerOutputChunk, genaiFeature, feature)
+	if point.count != 2 {
+		t.Errorf("%s: count = %d, want 2 chunks after the first", timePerOutputChunk, point.count)
+	}
+	if point.value < 0.03 {
+		t.Errorf("%s sum = %v, want at least the 30ms gap between chunks", timePerOutputChunk, point.value)
+	}
+	if d := onePoint(t, duration, genaiFeature, feature); point.value > d.value {
+		t.Errorf("%s sum = %v, more than the stream's whole duration %v", timePerOutputChunk, point.value, d.value)
+	}
+	if !slices.Equal(point.bounds, []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}) {
+		t.Errorf("%s buckets = %v, want the conventions'", timePerOutputChunk, point.bounds)
+	}
+	wantLabels(t, timePerOutputChunk, point.attrs, map[string]string{
+		"gen_ai.operation.name": "chat",
+		"gen_ai.provider.name":  "openai",
+		"gen_ai.request.model":  "gpt-4o",
+	})
+	for _, label := range []attribute.Key{"gen_ai.response.model", "error.type", "gen_ai.token.modality"} {
+		if point.attrs.HasValue(label) {
+			t.Errorf("%s has a %s label, want none", timePerOutputChunk, label)
+		}
 	}
 }
