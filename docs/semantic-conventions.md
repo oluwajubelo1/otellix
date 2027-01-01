@@ -158,6 +158,7 @@ Otellix's metrics count calls, tokens, cost and time, for dashboards and alerts.
 | *(none)* | `gen_ai.client.inference.operation.input_tokens` | New. A histogram of each call's input tokens, cached tokens included. See [Tokens per call](#tokens-per-call). |
 | *(none)* | `gen_ai.client.inference.operation.output_tokens` | New. A histogram of each call's output tokens. |
 | *(none)* | `gen_ai.client.inference.time_to_first_chunk` | New. A histogram, in seconds, of how long each stream took to send its first chunk. See [Time to first chunk](#time-to-first-chunk). |
+| *(none)* | `gen_ai.client.inference.time_per_output_chunk` | New. A histogram, in seconds, of the gap between consecutive chunks in a stream. See [Time between chunks](#time-between-chunks). |
 | `otellix.llm.cost.usd` | `otellix.client.inference.cost.usd` | The conventions don't cover cost yet: see [Cost](#cost). |
 | `otellix.llm.calls.unpriced` | `otellix.client.inference.unpriced` | See [Unpriced Models](unpriced-models.md). |
 
@@ -255,6 +256,16 @@ Things to know:
 - **There's no `error.type` label.** The first chunk arrived, whatever happened to the stream after it, so a stream that fails part way is recorded like any other. There's no `gen_ai.response.model` either, since streams don't report it.
 - **The buckets are the conventions':** 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30 and 60 seconds. In Prometheus that's 15 series for each set of labels. To drop the metric, use a View with `sdkmetric.Instrument{Name: "gen_ai.client.inference.time_to_first_chunk"}`, as in [What they cost](#what-they-cost).
 - **Legacy mode doesn't record it,** since it has no original name.
+
+### Time between chunks
+
+The conventions also define the gap between one chunk and the next. Otellix records it for every stream that sends text, after the first chunk:
+
+- `gen_ai.client.inference.time_per_output_chunk` is a histogram, in seconds, of the time since the previous chunk.
+- It uses the same buckets as time to first chunk and the same labels, and has no `error.type` or `gen_ai.response.model` label.
+- A chunk is new output, so an event that carries only usage doesn't start or advance the gap. The first chunk isn't recorded here; that is what time to first chunk measures.
+- Streams that fail, or end, before their second chunk record nothing here. Their duration is still recorded on `gen_ai.client.inference.duration`.
+- Legacy mode doesn't record it, since it has no original name.
 
 ### Token modality
 
