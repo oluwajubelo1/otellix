@@ -162,12 +162,7 @@ func (p *Provider) Call(ctx context.Context, params providers.CallParams) (provi
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return providers.CallResult{}, &providers.ProviderError{
-			Provider: "ollama",
-			Model:    model,
-			Err:      fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody)),
-		}
+		return providers.CallResult{}, classifyHTTPResponseError(model, resp)
 	}
 
 	var ollamaResp ollamaResponse
@@ -248,13 +243,9 @@ func (p *Provider) Stream(ctx context.Context, params providers.CallParams) (pro
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
+		err := classifyHTTPResponseError(model, resp)
 		_ = resp.Body.Close()
-		return nil, &providers.ProviderError{
-			Provider: "ollama",
-			Model:    model,
-			Err:      fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody)),
-		}
+		return nil, err
 	}
 
 	return &ollamaStream{
@@ -262,6 +253,25 @@ func (p *Provider) Stream(ctx context.Context, params providers.CallParams) (pro
 		scanner: bufio.NewScanner(resp.Body),
 		model:   model,
 	}, nil
+}
+
+// classifyHTTPResponseError maps a non-200 Ollama HTTP response to a typed provider error.
+func classifyHTTPResponseError(model string, resp *http.Response) error {
+	respBody, _ := io.ReadAll(resp.Body)
+	err := fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &providers.RateLimitError{
+			Provider:   "ollama",
+			Model:      model,
+			RetryAfter: resp.Header.Get("Retry-After"),
+			Err:        err,
+		}
+	}
+	return &providers.ProviderError{
+		Provider: "ollama",
+		Model:    model,
+		Err:      err,
+	}
 }
 
 type ollamaStream struct {
