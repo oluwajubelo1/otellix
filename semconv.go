@@ -181,3 +181,15 @@ func errorType(err error) string {
 	}
 	return semconv.ErrorTypeOther
 }
+
+// legacyErrorType returns the class of err that the legacy
+// otellix.llm.errors.total counter's error_type label records. Unlike the
+// conventions' error.type, errors of no class Otellix knows are recorded as
+// "unknown".
+func legacyErrorType(err error) string {
+	switch errorType(err) {
+	case "rate_limit", "timeout":
+		return errorType(err)
+	}
+	return "unknown"
+}

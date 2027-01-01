@@ -255,17 +255,10 @@ func traceCall(ctx context.Context, provider providers.Provider, params provider
 		span.SetAttributes(callErrorAttributes(err)...)
 
 		if legacyMetrics {
-			errType := "unknown"
-			switch err.(type) {
-			case *providers.RateLimitError:
-				errType = "rate_limit"
-			case *providers.TimeoutError:
-				errType = "timeout"
-			}
 			errorsCount.Add(ctx, 1, metric.WithAttributes(
 				attribute.String("provider", cfg.Provider),
 				attribute.String("model", cfg.Model),
-				attribute.String("error_type", errType),
+				attribute.String("error_type", legacyErrorType(err)),
 			))
 			latencyHist.Record(ctx, latencyMs, metricAttributes(cfg))
 		}

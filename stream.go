@@ -11,6 +11,7 @@ import (
 	"github.com/oluwajubelo1/otellix/providers"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -146,6 +147,13 @@ func TraceStream(ctx context.Context, provider providers.Provider, params provid
 		span.SetStatus(codes.Error, err.Error())
 		span.SetAttributes(callErrorAttributes(err)...)
 		recordGenAIMetrics(ctx, cfg, providers.CallResult{}, "", time.Since(start), err, 0)
+		if semconv.Current().EmitsLegacy() {
+			errorsCount.Add(ctx, 1, metric.WithAttributes(
+				attribute.String("provider", cfg.Provider),
+				attribute.String("model", cfg.Model),
+				attribute.String("error_type", legacyErrorType(err)),
+			))
+		}
 		span.End()
 		reservation.Release(ctx)
 		hold.release()
@@ -356,6 +364,15 @@ func (s *Stream) Close() error {
 		cacheWriteCount.Add(s.ctx, s.cacheWriteTokens, metricAttrs)
 		costCounter.Add(s.ctx, s.costUSD, metricAttrs)
 		latencyHist.Record(s.ctx, latencyMs, metricAttrs)
+		// A stream cut off by a budget or a run limit isn't a failure: it
+		// ends with status OK and doesn't set s.err, so it isn't counted.
+		if s.err != nil {
+			errorsCount.Add(s.ctx, 1, metric.WithAttributes(
+				attribute.String("provider", s.cfg.Provider),
+				attribute.String("model", s.cfg.Model),
+				attribute.String("error_type", legacyErrorType(s.err)),
+			))
+		}
 	}
 	recordGenAIMetrics(s.ctx, s.cfg, usage, "", elapsed, s.err, s.costUSD)
 
