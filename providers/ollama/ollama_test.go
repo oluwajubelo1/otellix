@@ -126,6 +126,89 @@ func TestOllamaStreamHTTPError(t *testing.T) {
 	}
 }
 
+// streamOf serves the given lines as an Ollama stream and returns what Recv
+// gave before it stopped, and the error it stopped with.
+func streamOf(t *testing.T, lines ...string) (string, error) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		for _, line := range lines {
+			_, _ = fmt.Fprintln(w, line)
+		}
+	}))
+	defer server.Close()
+
+	p := ollama.New(ollama.WithBaseURL(server.URL))
+	stream, err := p.Stream(context.Background(), providers.CallParams{
+		Model:    "llama3",
+		Messages: []providers.Message{{Role: "user", Content: "Hi"}},
+	})
+	if err != nil {
+		t.Fatalf("Stream failed: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+
+	text := ""
+	for {
+		evt, err := stream.Recv()
+		if err != nil {
+			return text, err
+		}
+		text += evt.Token
+	}
+}
+
+func TestOllamaStreamErrorLine(t *testing.T) {
+	text, err := streamOf(t,
+		`{"message": {"content": "Hello"}, "done": false}`,
+		`{"error": "an error was encountered while running the model"}`,
+	)
+
+	if text != "Hello" {
+		t.Errorf("expected the text sent before the error, got %q", text)
+	}
+	var provErr *providers.ProviderError
+	if !errors.As(err, &provErr) {
+		t.Fatalf("expected *providers.ProviderError, got %T: %v", err, err)
+	}
+	if provErr.Provider != "ollama" || provErr.Model != "llama3" {
+		t.Errorf("unexpected provider error fields: %+v", provErr)
+	}
+	if !strings.Contains(err.Error(), "an error was encountered while running the model") {
+		t.Errorf("expected Ollama's message in the error, got %q", err.Error())
+	}
+}
+
+func TestOllamaStreamEndsBeforeDone(t *testing.T) {
+	text, err := streamOf(t,
+		`{"message": {"content": "Hello"}, "done": false}`,
+		`{"message": {"content": " wor"}, "done": false}`,
+	)
+
+	if text != "Hello wor" {
+		t.Errorf("expected the text sent before the stream ended, got %q", text)
+	}
+	if errors.Is(err, io.EOF) {
+		t.Fatalf("an incomplete stream ended with io.EOF, as a complete one does")
+	}
+	var provErr *providers.ProviderError
+	if !errors.As(err, &provErr) {
+		t.Fatalf("expected *providers.ProviderError, got %T: %v", err, err)
+	}
+	if provErr.Provider != "ollama" || provErr.Model != "llama3" {
+		t.Errorf("unexpected provider error fields: %+v", provErr)
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("expected the error to wrap io.ErrUnexpectedEOF, got %v", err)
+	}
+}
+
+func TestOllamaStreamEmptyBody(t *testing.T) {
+	if _, err := streamOf(t); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("expected io.ErrUnexpectedEOF for a stream with no lines, got %v", err)
+	}
+}
+
 func TestOllamaServerAddress(t *testing.T) {
 	defaultAddr, defaultPort := ollama.New().ServerAddress()
 	if defaultAddr != "localhost" || defaultPort != 11434 {

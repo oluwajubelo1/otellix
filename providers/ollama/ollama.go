@@ -107,6 +107,9 @@ type ollamaResponse struct {
 	Model   string        `json:"model"`
 	Message ollamaMessage `json:"message"`
 	Done    bool          `json:"done"`
+	// Error is set on a line Ollama sends when a stream fails after it started,
+	// when the 200 status can no longer change.
+	Error string `json:"error"`
 
 	PromptEvalCount int64 `json:"prompt_eval_count"`
 	EvalCount       int64 `json:"eval_count"`
@@ -268,12 +271,22 @@ type ollamaStream struct {
 	body    io.ReadCloser
 	scanner *bufio.Scanner
 	model   string
+	// done is true once the line with "done": true arrived. A stream that ends
+	// without it is incomplete.
+	done bool
 }
 
 func (s *ollamaStream) Recv() (providers.StreamEvent, error) {
 	if !s.scanner.Scan() {
 		if err := s.scanner.Err(); err != nil {
 			return providers.StreamEvent{}, classifyError(s.model, err)
+		}
+		if !s.done {
+			return providers.StreamEvent{}, &providers.ProviderError{
+				Provider: "ollama",
+				Model:    s.model,
+				Err:      fmt.Errorf("stream ended before the response was done: %w", io.ErrUnexpectedEOF),
+			}
 		}
 		return providers.StreamEvent{}, io.EOF
 	}
@@ -283,11 +296,20 @@ func (s *ollamaStream) Recv() (providers.StreamEvent, error) {
 		return providers.StreamEvent{}, fmt.Errorf("ollama: failed to decode stream chunk: %w", err)
 	}
 
+	if resp.Error != "" {
+		return providers.StreamEvent{}, &providers.ProviderError{
+			Provider: "ollama",
+			Model:    s.model,
+			Err:      errors.New(resp.Error),
+		}
+	}
+
 	event := providers.StreamEvent{
 		Token: resp.Message.Content,
 	}
 
 	if resp.Done {
+		s.done = true
 		event.InputTokens = resp.PromptEvalCount
 		event.OutputTokens = resp.EvalCount
 	}
