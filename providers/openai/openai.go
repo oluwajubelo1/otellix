@@ -104,10 +104,13 @@ func classifyError(model string, err error) error {
 		return &providers.TimeoutError{Provider: "openai", Model: model, Err: err}
 	}
 
-	var httpErr interface{ StatusCode() int }
-	if errors.As(err, &httpErr) {
-		if httpErr.StatusCode() == http.StatusTooManyRequests {
-			return &providers.RateLimitError{Provider: "openai", Model: model, Err: err}
+	var apiErr *openaisdk.Error
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests {
+		return &providers.RateLimitError{
+			Provider:   "openai",
+			Model:      model,
+			RetryAfter: apiErr.Response.Header.Get("Retry-After"),
+			Err:        err,
 		}
 	}
 
