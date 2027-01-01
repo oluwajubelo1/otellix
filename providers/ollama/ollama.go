@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/oluwajubelo1/otellix/providers"
 )
@@ -54,6 +56,33 @@ func (p *Provider) Name() string { return "ollama" }
 // TokenModality reports that every token the provider counts is text: it
 // sends messages as text and returns the text of the response.
 func (p *Provider) TokenModality() string { return "text" }
+
+// ServerAddress reports the host and port parsed from the Ollama base URL.
+// It uses the URL's port when set (and in 1..65535), or 80 for http and 443
+// for https. If the base URL is invalid or has no host, it returns "", 0.
+func (p *Provider) ServerAddress() (address string, port int) {
+	u, err := url.Parse(p.baseURL)
+	if err != nil {
+		return "", 0
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", 0
+	}
+	if rawPort := u.Port(); rawPort != "" {
+		if parsed, err := strconv.Atoi(rawPort); err == nil && parsed > 0 && parsed <= 65535 {
+			port = parsed
+		}
+	} else {
+		switch u.Scheme {
+		case "http":
+			port = 80
+		case "https":
+			port = 443
+		}
+	}
+	return host, port
+}
 
 // ollamaRequest is the request body for Ollama's /api/chat endpoint.
 type ollamaRequest struct {

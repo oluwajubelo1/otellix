@@ -96,6 +96,7 @@ func Trace(ctx context.Context, provider providers.Provider, params providers.Ca
 		cfg.Provider = provider.Name()
 	}
 	cfg.tokenModality = tokenModality(provider)
+	cfg.serverAddress, cfg.serverPort = serverAddress(provider)
 	// Fill in model from params if not set via options.
 	if cfg.Model == "" {
 		cfg.Model = params.Model

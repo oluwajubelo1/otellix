@@ -99,6 +99,12 @@ func callStartAttributes(cfg *Config, params providers.CallParams, stream bool) 
 	if cfg.ProjectID != "" {
 		attrs = append(attrs, attribute.String(semconv.ProjectID, cfg.ProjectID))
 	}
+	if cfg.serverAddress != "" {
+		attrs = append(attrs, attribute.String(semconv.ServerAddress, cfg.serverAddress))
+		if cfg.serverPort > 0 {
+			attrs = append(attrs, attribute.Int(semconv.ServerPort, cfg.serverPort))
+		}
+	}
 	return attrs
 }
 
